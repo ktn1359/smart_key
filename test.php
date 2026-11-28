@@ -62,10 +62,10 @@
  *   هر رکورد: 12 بایت = 24 کاراکتر HEX
  *
  * ACKVER:
- *   اختیاری در نسخه‌های قدیمی‌تر پروتکل.
- *   در نسخه جدید به ازای هر رله یک عدد uint32
- *   با ترتیب بایت Little-Endian ارسال می‌شود.
- *
+ * اندازه: 4 بایت به ازای هر رله.
+ * ارسال آن در پروتکل فعلی اجباری است.
+ * ترتیب بایت‌ها Little-Endian است.
+
  * COUNTER:
  *   عدد متنی افزایشی برای جلوگیری از Replay.
  *
@@ -154,43 +154,17 @@
  * &SIGNATURE=<HMAC_SHA256>
  *
  * CMDVER شامل یک نسخه برای هر رله است.
- *
- * داده امضاشده پاسخ:
- *
- *   "SERVER_TO_DEVICE" + NUL
- *   + COUNTER + NUL
- *   + RELAY + NUL
- *   + CMDVER
- *
- * در نسخه قدیمی‌تر فاقد ACKVER، فیلد CMDVER وجود ندارد
-* و قرارداد امضا نیز مطابق مسیر Legacy است.
- *
- *
  * ============================================================
- * 7) مسیرهای دیگر
- * ============================================================
- *
- * فرمان گزارش تغییر وضعیت یک رله:
- *
- *   COMMAND=RELAY
- *
- * این مسیر از handle_relay_push() پردازش می‌شود.
- *
- * تنظیم فرمان آزمایشی:
- *
- *   test.php?mac=AA:BB:CC:DD:EE:FF&set=0101
- *
- * پاک‌کردن فرمان آزمایشی:
- *
- *   test.php?mac=AA:BB:CC:DD:EE:FF&set=clear
- *
- * مشاهده آخرین بسته ذخیره‌شده:
- *
- *   test.php?last=1
- *
- * دسترسی مدیریتی:ADMIN_KEY
- * اگر ADMIN_KEY خالی باشد، کنترل کلید مدیریتی غیرفعال است.
- * بررسی و ایمن‌سازی این مسیر در بسته امنیتی بعدی انجام می‌شود.
+ * 7) مسیرهای درخواست
+============================================================
+ *	POST:
+	دریافت Poll دستگاه یا گزارش تغییر وضعیت رله.
+	احراز هویت با HMAC-SHA256 و بررسی COUNTER انجام می‌شود.
+
+ *	GET:
+	فقط پاسخ اطلاع‌رسانی عمومی ارائه می‌شود.
+	مسیرهای مدیریتی قدیمی set و last غیرفعال هستند.
+
  * ============================================================
  * نکته
  * ============================================================
@@ -225,91 +199,8 @@ require_once __DIR__ . '/device_handlers.php';
 
 require_once __DIR__ . '/request_router.php';
 
-// ---------------------------------------------------------------------
-// کمکی‌های رمزگشایی
-// ---------------------------------------------------------------------
 
-/*
- * Shadow command journal for per-relay server commands.
- * This is storage-only in this phase; the current POLL response is unchanged.
- */
-function queue_relay_command_shadow(&$entry, $desired)
-{
-    if (!is_string($desired) || !preg_match('/^[01]{1,16}$/', $desired)) {
-        return false;
-    }
 
-    $next = (isset($entry['relay_next_version']) && is_array($entry['relay_next_version']))
-        ? $entry['relay_next_version']
-        : array();
-
-    $commands = (isset($entry['relay_commands']) && is_array($entry['relay_commands']))
-        ? $entry['relay_commands']
-        : array();
-
-    //$now = time();
-
-    //for ($ch = 0; $ch < strlen($desired); $ch++) {
-        //$last = isset($next[$ch]) ? (int)$next[$ch] : 0;
-		$now = time();
-
-		$reported = isset($entry['reported'])
-			? $entry['reported']
-			: '';
-
-		if (!is_string($reported) ||
-			strlen($reported) !== strlen($desired) ||
-			!preg_match('/^[01]+$/', $reported)) {
-			return false;
-		}
-
-		for ($ch = 0; $ch < strlen($desired); $ch++) {
-
-			// فقط برای رله‌ای که وضعیتش تغییر می‌کند فرمان بساز.
-			if ($desired[$ch] === $reported[$ch]) {
-				continue;
-			}
-
-			$last = isset($next[$ch]) ? (int)$next[$ch] : 0;	
-			
-        // CMDVER is planned as uint32_t on the device. Never wrap around.
-        if ($last < 0 || $last >= 4294967295) {
-            return false;
-        }
-
-        $version = $last + 1;
-        $next[$ch] = $version;
-        $commands[$ch] = array(
-            'version'    => $version,
-            'state'      => (int)$desired[$ch],
-            'pending'    => true,
-            'created_at' => $now
-        );
-    }
-
-    $entry['relay_next_version'] = $next;
-    $entry['relay_commands'] = $commands;
-
-    return true;
-}
-
-function clear_relay_command_shadow(&$entry)
-{
-    if (!isset($entry['relay_commands']) || !is_array($entry['relay_commands'])) {
-        return;
-    }
-
-    foreach ($entry['relay_commands'] as $ch => $command) {
-        if (is_array($command)) {
-            $entry['relay_commands'][$ch]['pending'] = false;
-            $entry['relay_commands'][$ch]['cleared_at'] = time();
-        }
-    }
-}
-
-// ---------------------------------------------------------------------
-// GET: تنظیم فرمان تستی و نمایش آخرین بسته
-// ---------------------------------------------------------------------
 
 // ---------------------------------------------------------------------
 // نقطه‌ی ورود

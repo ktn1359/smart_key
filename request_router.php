@@ -21,12 +21,19 @@ function handle_admin_get()
 function route_request()
 {
     $method = isset($_SERVER['REQUEST_METHOD'])
-        ? $_SERVER['REQUEST_METHOD']
-        : 'GET';
+        ? strtoupper($_SERVER['REQUEST_METHOD'])
+        : '';
 
     if ($method === 'POST') {
         handle_device_post();
-    } else {
-        handle_admin_get();
+        return;
     }
+
+    if ($method === 'GET') {
+        handle_admin_get();
+        return;
+    }
+
+    header('Allow: GET, POST');
+    fail(405, 'METHOD_NOT_ALLOWED');
 }

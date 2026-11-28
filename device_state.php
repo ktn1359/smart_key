@@ -86,7 +86,6 @@ function apply_device_post_state(
     $mac,
     $reported,
     $ip,
-    $useCounter,
     $counter,
     $deviceInfo2,
     &$response,
@@ -94,7 +93,6 @@ function apply_device_post_state(
     &$serverLastCounter,
     &$commandVersions,
     $ackVersions,
-    $hasAckVer,
     $relayCount
 ) {
     $entry = (isset($all[$mac]) && is_array($all[$mac]))
@@ -102,7 +100,7 @@ function apply_device_post_state(
         : array();
 
     // جلوگیری از Counter تکراری یا قدیمی
-    if ($useCounter && isset($entry['last_counter'])) {
+    if (isset($entry['last_counter'])) {
         $lastCounter = $entry['last_counter'];
 
         $serverLastCounter = $lastCounter;
@@ -125,10 +123,6 @@ function apply_device_post_state(
         (time() - $lastSeen) > 20
     );
 
-    $desired = isset($entry['desired'])
-        ? $entry['desired']
-        : null;
-
     // رخدادهای مرتبط با قطع ارتباط یا راه‌اندازی مجدد
     // Bit 4: RESET_OCCURRED
     // Bit 5: POLL_FAILURE
@@ -138,33 +132,21 @@ function apply_device_post_state(
     // در زمان بازیابی ارتباط، وضعیت واقعی دستگاه مرجع است.
     // فرمان‌های معوق قبلی سرور دیگر معتبر نیستند.
     if ($deviceStale || $recoveryEvents) {
-        $desired = null;
-    }
-
-    if (!$hasAckVer) {
-
-        // Legacy firmware: retain the old desired mechanism.
         if (
-            is_string($desired) &&
-            strlen($desired) === strlen($reported) &&
-            preg_match('/^[01]+$/', $desired)
+            isset($entry['relay_commands']) &&
+            is_array($entry['relay_commands'])
         ) {
-            if ($desired === $reported) {
-                $desired = null;
-            } else {
-                $response = $desired;
+            foreach ($entry['relay_commands'] as $ch => $command) {
+                if (is_array($command)) {
+                    $entry['relay_commands'][$ch]['pending'] = false;
+                    $entry['relay_commands'][$ch]['cleared_at'] = time();
+                }
             }
-        } else {
-            $desired = null;
         }
-
-    } else {
-        // New firmware uses relay_commands + CMDVER.
-        $desired = null;
     }
 
-    // ACK: clear a pending command only when the device
-    // reports exactly the version that PHP issued.
+    // ACK: پاک‌کردن فرمان فقط در صورت تطابق نسخه
+    // گزارش‌شده دستگاه با نسخه صادرشده توسط سرور.
     if (!empty($ackVersions)) {
 
         if (
@@ -192,8 +174,7 @@ function apply_device_post_state(
             }
 
             $command = $entry['relay_commands'][$ch];
-
-            if (
+if (
                 !empty($command['pending']) &&
                 isset($command['version']) &&
                 (string)$command['version'] === $ackVersion
@@ -209,7 +190,8 @@ function apply_device_post_state(
     $desiredFromCommands = $reported;
 
     for ($ch = 0; $ch < $relayCount; $ch++) {
-if (
+
+        if (
             !isset($entry['relay_commands'][$ch]) ||
             !is_array($entry['relay_commands'][$ch])
         ) {
@@ -252,10 +234,7 @@ if (
     $entry['ip'] = $ip;
     $entry['last_seen'] = time();
     $entry['desired'] = $desired;
-
-    if ($useCounter) {
-        $entry['last_counter'] = $counter;
-    }
+    $entry['last_counter'] = $counter;
 
     $all[$mac] = $entry;
 

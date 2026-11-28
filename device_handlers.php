@@ -221,7 +221,7 @@ function handle_device_post()
 		}
 
 		$ackRaw = $readHex('ACKVER', $relayCount * 4);
-		$hasAckVer = true;
+
 
     // دریافت امضای HMAC و تشخیص نسخه پروتکل
     $signature = $readHex('SIGNATURE', 32);
@@ -232,7 +232,7 @@ function handle_device_post()
 			fail(400, 'COUNTER_REQUIRED');
 		}
 
-		$useCounter = true;
+
 		$counter = $post['COUNTER'];
 		
     // بازسازی بسته باینری اصلی، دقیقاً با ترتیب Firmware
@@ -277,9 +277,7 @@ function handle_device_post()
         'relay_string'  => $reported
     ), $p);
 
-    if ($useCounter) {
-        $record['counter'] = $counter;
-    }
+		$record['counter'] = $counter;
 
     // به‌روزرسانی اتمیک وضعیت دستگاه و پذیرش Counter
     $mac = $p['mac'];
@@ -310,22 +308,21 @@ function handle_device_post()
             $hasAckVer,
             $relayCount
         ) {
-            return apply_device_post_state(
-                $all,
-                $mac,
-                $reported,
-                $ip,
-                $useCounter,
-                $counter,
-                $deviceInfo2,
-                $response,
-                $counterAccepted,
-                $serverLastCounter,
-                $commandVersions,
-                $ackVersions,
-                $hasAckVer,
-                $relayCount
-            );
+
+			return apply_device_post_state(
+				$all,
+				$mac,
+				$reported,
+				$ip,
+				$counter,
+				$deviceInfo2,
+				$response,
+				$counterAccepted,
+				$serverLastCounter,
+				$commandVersions,
+				$ackVersions,
+				$relayCount
+			);
         }
     );
 

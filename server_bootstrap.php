@@ -12,10 +12,7 @@ if (!defined('BASE_DIR')) {
     define('BASE_DIR', dirname($scriptPath));
 }
 
-if (!defined('ALLOW_LEGACY_POST')) {
-    define('ALLOW_LEGACY_POST', false);
-}
-
+ 
 if (!defined('HISTORY_FILE')) {
     define('HISTORY_FILE', BASE_DIR . '/packets_history.json');
 }
