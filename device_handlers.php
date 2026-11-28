@@ -297,7 +297,6 @@ function handle_device_post()
             $mac,
             $reported,
             $ip,
-            $useCounter,
             $counter,
             $deviceInfo2,
             &$response,
@@ -305,7 +304,6 @@ function handle_device_post()
             &$serverLastCounter,
             &$commandVersions,
             $ackVersions,
-            $hasAckVer,
             $relayCount
         ) {
 
