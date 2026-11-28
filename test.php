@@ -223,6 +223,8 @@ require_once __DIR__ . '/device_state.php';
 
 require_once __DIR__ . '/device_handlers.php';
 
+require_once __DIR__ . '/request_router.php';
+
 // ---------------------------------------------------------------------
 // کمکی‌های رمزگشایی
 // ---------------------------------------------------------------------
@@ -308,30 +310,14 @@ function clear_relay_command_shadow(&$entry)
 // ---------------------------------------------------------------------
 // GET: تنظیم فرمان تستی و نمایش آخرین بسته
 // ---------------------------------------------------------------------
-function handle_admin_get()
-{
-    // مسیرهای قدیمی مدیریت دیگر مجاز نیستند.
-    if (isset($_GET['set']) || isset($_GET['last'])) {
-        fail(403, 'ADMIN_ROUTE_DISABLED');
-    }
 
-    respond(
-        200,
-        'OK;test.php;POST a signed device packet here'
-    );
-}
 // ---------------------------------------------------------------------
 // نقطه‌ی ورود
 // ---------------------------------------------------------------------
 	try {
-    $method = isset($_SERVER['REQUEST_METHOD']) ? $_SERVER['REQUEST_METHOD'] : 'GET';
-
-    if ($method === 'POST') {
-        handle_device_post();
-    } else {
-        handle_admin_get();
-    }
-} catch (Throwable $e) {
+		route_request();
+ 
+		} catch (Throwable $e) {
 
     error_log(
         '[UNCAUGHT EXCEPTION] Class=' . get_class($e) .
