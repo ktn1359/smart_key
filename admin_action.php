@@ -2,6 +2,8 @@
 
 require_once __DIR__ . '/admin_auth.php';
 
+require_once __DIR__ . '/json_storage.php';
+
 admin_require_login();
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -10,6 +12,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 admin_verify_csrf();
+$storageGate = storage_gate_acquire();
 
 define('ADMIN_STATE_FILE', __DIR__ . '/devices_state.json');
 define('ADMIN_HISTORY_FILE', __DIR__ . '/packets_history.json');

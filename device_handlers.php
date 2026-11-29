@@ -63,6 +63,8 @@ if (!isset($post['STATE']) ||
     $counterAccepted = true;
 	$serverLastCounter = null; 
 	
+	$storageGate = storage_gate_acquire();
+	
 		$stateOk = json_update(
 			STATE_FILE,
 			function (array $all) use (
@@ -86,6 +88,8 @@ if (!isset($post['STATE']) ||
 				);
 			}
 		);
+		
+		storage_gate_release($storageGate);
 
     if (!$stateOk) {
         fail(500, 'STATE_STORAGE_ERROR');
@@ -291,6 +295,9 @@ function handle_device_post()
 
 	$counterAccepted = true;
 	$serverLastCounter = null;
+	$storageGate = storage_gate_acquire();
+	
+	
 	$stateOk = json_update(
         STATE_FILE,
         function (array $all) use (
@@ -323,10 +330,13 @@ function handle_device_post()
 			);
         }
     );
+	
+		if (!$stateOk) {
+		storage_gate_release($storageGate);
+		fail(500, 'STATE_STORAGE_ERROR');
+			}
 
-    if (!$stateOk) {
-        fail(500, 'STATE_STORAGE_ERROR');
-    }
+ 
 
 		if (!$counterAccepted) {
 
@@ -337,6 +347,21 @@ function handle_device_post()
 					'LAST_COUNTER=' . $serverLastCounter
 				);
 			}
+			
+			if (!$counterAccepted) {
+
+					storage_gate_release($storageGate);
+
+					if ($serverLastCounter !== null) {
+						fail(
+							409,
+							'REPLAY_OR_STALE_COUNTER',
+							'LAST_COUNTER=' . $serverLastCounter
+						);
+					}
+
+					fail(409, 'REPLAY_OR_STALE_COUNTER');
+				}
 
 			fail(409, 'REPLAY_OR_STALE_COUNTER');
 		}
@@ -349,6 +374,8 @@ function handle_device_post()
             return array_slice($h, 0, MAX_HISTORY);
         }
     );
+	
+	storage_gate_release($storageGate);
 
     if (!$historyOk) {
         header('X-Storage-Error: history');
