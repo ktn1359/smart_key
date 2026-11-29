@@ -1,7 +1,7 @@
 <?php
 
-require_once DIR . '/config.php';
-require_once DIR . '/admin_auth.php';
+require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/admin_auth.php';
 
 admin_require_login();
 
