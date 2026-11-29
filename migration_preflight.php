@@ -197,51 +197,112 @@ $report[] = 'DEVICE_COUNT=' . $deviceCount;
         'ack_versions'
     );
 
-    $totalTransitions = 0;
-    $latestPackets = array();
+			$totalTransitions = 0;
+			$latestPackets = array();
+			$fieldChangeCounts = array_fill_keys($semanticFields, 0);
 
-    foreach ($packetsByMac as $mac => $packets) {
+			foreach ($packetsByMac as $mac => $packets) {
 
-        usort($packets, function ($a, $b) {
-            return migration_packet_time($a) <=>
-                migration_packet_time($b);
-        });
+				usort($packets, function ($a, $b) {
+					return migration_packet_time($a) <=>
+						migration_packet_time($b);
+				});
 
-        $previous = null;
-        $transitions = 0;
+				$previous = null;
+				$transitions = 0;
 
-        foreach ($packets as $packet) {
+				foreach ($packets as $packet) {
 
-            if ($previous !== null) {
+					if ($previous !== null) {
 
-                foreach ($semanticFields as $field) {
+						$changes = array();
 
-                    $oldValue = array_key_exists($field, $previous)
-                        ? $previous[$field]
-                        : null;
+						foreach ($semanticFields as $field) {
 
-                    $newValue = array_key_exists($field, $packet)
-                        ? $packet[$field]
-                        : null;
+							$oldValue = array_key_exists($field, $previous)
+								? $previous[$field]
+								: null;
 
-                    if (
-                        migration_signature($oldValue) !==
-                        migration_signature($newValue)
-                    ) {
-                        $transitions++;
-                        break;
-                    }
-                }
-            }
+							$newValue = array_key_exists($field, $packet)
+								? $packet[$field]
+								: null;
 
-            $previous = $packet;
-        }
+							if (
+								migration_signature($oldValue) !==
+								migration_signature($newValue)
+							) {
+								$changes[] = array(
+									'field' => $field,
+									'old' => $oldValue,
+									'new' => $newValue
+								);
 
-        $totalTransitions += $transitions;
+								$fieldChangeCounts[$field]++;
+							}
+						}
 
-        $latestPackets[$mac] = end($packets);
-    }
+						if (count($changes) > 0) {
 
+							$transitions++;
+
+							$report[] = '';
+							$report[] = 'TRANSITION_NUMBER=' . $transitions;
+							$report[] = 'TRANSITION_MAC=' . $mac;
+
+							$report[] = 'TRANSITION_TIME=' .
+								date(
+									'Y-m-d H:i:s',
+									migration_packet_time($packet)
+								);
+
+							$report[] = 'OLD_COUNTER=' .
+								($previous['counter'] ?? 'UNKNOWN');
+
+							$report[] = 'NEW_COUNTER=' .
+								($packet['counter'] ?? 'UNKNOWN');
+
+							$report[] = 'CHANGED_FIELDS=' .
+								implode(',', array_column($changes, 'field'));
+
+							foreach ($changes as $change) {
+
+								$oldText = migration_signature(
+									$change['old']
+								);
+
+								$newText = migration_signature(
+									$change['new']
+								);
+			if (strlen($oldText) > 500) {
+									$oldText = substr($oldText, 0, 500) . '...';
+								}
+
+								if (strlen($newText) > 500) {
+									$newText = substr($newText, 0, 500) . '...';
+								}
+
+								$report[] = 'FIELD=' . $change['field'];
+								$report[] = 'OLD_VALUE=' . $oldText;
+								$report[] = 'NEW_VALUE=' . $newText;
+							}
+						}
+					}
+
+					$previous = $packet;
+				}
+
+				$totalTransitions += $transitions;
+				$latestPackets[$mac] = end($packets);
+			}
+
+			$report[] = '';
+			$report[] = 'HISTORY_DEVICE_COUNT=' . count($packetsByMac);
+			$report[] = 'SEMANTIC_TRANSITIONS=' . $totalTransitions;
+
+			foreach ($fieldChangeCounts as $field => $count) {
+				$report[] = 'FIELD_CHANGE_COUNT_' . strtoupper($field) .
+					'=' . $count;
+			}
     $report[] = 'HISTORY_DEVICE_COUNT=' . count($packetsByMac);
     $report[] = 'SEMANTIC_TRANSITIONS=' . $totalTransitions;
 
