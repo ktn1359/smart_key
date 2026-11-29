@@ -2,6 +2,7 @@
 
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/admin_auth.php';
+require_once __DIR__ . '/json_storage.php';
 
 admin_require_login();
 
@@ -47,19 +48,11 @@ function migration_signature($value)
     );
 }
 
-function migration_read_json($path)
+function migration_decode_snapshot_json($raw, $name)
 {
-    if (!is_file($path) || !is_readable($path)) {
+    if (!is_string($raw) || trim($raw) === '') {
         throw new RuntimeException(
-            'FILE_MISSING_OR_UNREADABLE: ' . basename($path)
-        );
-    }
-
-    $raw = file_get_contents($path);
-
-    if ($raw === false || trim($raw) === '') {
-        throw new RuntimeException(
-            'FILE_EMPTY_OR_UNREADABLE: ' . basename($path)
+            'SNAPSHOT_FILE_EMPTY: ' . $name
         );
     }
 
@@ -72,7 +65,7 @@ function migration_read_json($path)
 
     if (!is_array($data)) {
         throw new RuntimeException(
-            'INVALID_JSON_ROOT: ' . basename($path)
+            'INVALID_JSON_ROOT: ' . $name
         );
     }
 
@@ -81,6 +74,52 @@ function migration_read_json($path)
         'size' => strlen($raw),
         'sha256' => hash('sha256', $raw)
     );
+}
+
+function migration_capture_snapshot(
+    $statePath,
+    $historyPath
+) {
+    $gate = storage_gate_acquire();
+
+    try {
+
+        foreach (
+            array($statePath, $historyPath) as $path
+        ) {
+            if (!is_file($path) || !is_readable($path)) {
+                throw new RuntimeException(
+                    'FILE_MISSING_OR_UNREADABLE: ' .
+                    basename($path)
+                );
+            }
+        }
+
+        $stateRaw = file_get_contents($statePath);
+
+        if ($stateRaw === false) {
+            throw new RuntimeException(
+                'SNAPSHOT_READ_FAILED: devices_state.json'
+            );
+        }
+
+        $historyRaw = file_get_contents($historyPath);
+
+        if ($historyRaw === false) {
+            throw new RuntimeException(
+                'SNAPSHOT_READ_FAILED: packets_history.json'
+            );
+        }
+
+        return array(
+            'state_raw' => $stateRaw,
+            'history_raw' => $historyRaw,
+            'captured_at' => time()
+        );
+
+    } finally {
+        storage_gate_release($gate);
+    }
 }
 
 function migration_valid_mac($mac)
@@ -109,11 +148,23 @@ function migration_packet_time($packet)
 
 function migration_run_preflight()
 {
-    $statePath = DIR . '/devices_state.json';
-    $historyPath = DIR . '/packets_history.json';
+		$statePath = DIR . '/devices_state.json';
+		$historyPath = DIR . '/packets_history.json';
 
-    $stateFile = migration_read_json($statePath);
-    $historyFile = migration_read_json($historyPath);
+		$snapshot = migration_capture_snapshot(
+			$statePath,
+			$historyPath
+		);
+
+		$stateFile = migration_decode_snapshot_json(
+			$snapshot['state_raw'],
+			'devices_state.json'
+		);
+
+		$historyFile = migration_decode_snapshot_json(
+			$snapshot['history_raw'],
+			'packets_history.json'
+		);
 
     $devices = $stateFile['data'];
     $history = $historyFile['data'];
@@ -121,6 +172,10 @@ function migration_run_preflight()
     $report = array();
 
     $report[] = 'PREFLIGHT_STATUS=STARTED';
+	$report[] = 'SNAPSHOT_STATUS=OK';
+	$report[] = 'SNAPSHOT_LOCK=storage_gate';
+	$report[] = 'SNAPSHOT_CAPTURED_AT=' .
+    $snapshot['captured_at'];
     $report[] = 'STATE_FILE=OK';
     $report[] = 'STATE_FILE_SIZE=' . $stateFile['size'];
     $report[] = 'STATE_SHA256=' . $stateFile['sha256'];
