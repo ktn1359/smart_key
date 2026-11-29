@@ -338,42 +338,29 @@ function handle_device_post()
 
  
 
-		if (!$counterAccepted) {
-
-			if ($serverLastCounter !== null) {
-				fail(
-					409,
-					'REPLAY_OR_STALE_COUNTER',
-					'LAST_COUNTER=' . $serverLastCounter
-				);
-			}
-			
 			if (!$counterAccepted) {
 
-					storage_gate_release($storageGate);
+				storage_gate_release($storageGate);
 
-					if ($serverLastCounter !== null) {
-						fail(
-							409,
-							'REPLAY_OR_STALE_COUNTER',
-							'LAST_COUNTER=' . $serverLastCounter
-						);
-					}
-
-					fail(409, 'REPLAY_OR_STALE_COUNTER');
+				if ($serverLastCounter !== null) {
+					fail(
+						409,
+						'REPLAY_OR_STALE_COUNTER',
+						'LAST_COUNTER=' . $serverLastCounter
+					);
 				}
 
-			fail(409, 'REPLAY_OR_STALE_COUNTER');
-		}
+				fail(409, 'REPLAY_OR_STALE_COUNTER');
+			}
 
-    // ذخیره تاریخچه فقط پس از پذیرش Counter
-    $historyOk = json_update(
-        HISTORY_FILE,
-        function (array $h) use ($record) {
-            array_unshift($h, $record);
-            return array_slice($h, 0, MAX_HISTORY);
-        }
-    );
+				// ذخیره تاریخچه فقط پس از پذیرش Counter
+			$historyOk = json_update(	
+			HISTORY_FILE,				
+			function (array $h) use ($record) {
+			array_unshift($h, $record);						
+			return array_slice($h, 0, MAX_HISTORY);
+			}		
+		);		
 	
 	storage_gate_release($storageGate);
 
