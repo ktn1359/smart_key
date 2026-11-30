@@ -800,6 +800,20 @@ function migration_run_preflight()
 
         $report[] = 'STATE_TIME_DELTA=' .
             ($stateTime - $historyTime);
+			
+			if (
+            $historyCounter === '' ||
+            $historyCounter !== $stateCounter
+			) {
+				$errors[] =
+					'STATE_HISTORY_COUNTER_MISMATCH:' . $mac;
+			}
+
+			if ($stateTime !== $historyTime) {
+				$errors[] =
+					'STATE_HISTORY_TIMESTAMP_MISMATCH:' . $mac;
+			}
+			
     }
 
     // ---------------------------------
