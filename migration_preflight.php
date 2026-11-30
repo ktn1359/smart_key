@@ -1203,17 +1203,47 @@ $values = array();
     exit('ERROR;CODE=METHOD_NOT_ALLOWED');
 }
 
-	$result = null;
-	$error = null;
+$result = null;
+$error = null;
+$previewReady = false;
 
-	if ($method === 'POST') {
+if ($method === 'POST') {
 
     admin_verify_csrf();
 
     try {
-        $result = migration_run_preflight();
+
+        $action = $_POST['action'] ?? '';
+
+        if ($action !== 'prepare_confirmation') {
+            throw new RuntimeException(
+                'INVALID_MIGRATION_ACTION'
+            );
+        }
+
+        $plan = migration_run_preflight(true, false);
+
+        $result = $plan['report'];
+
+        if (!empty($plan['ok'])) {
+
+            $_SESSION['migration_preview'] = array(
+                'token' => bin2hex(random_bytes(32)),
+                'state_sha256' => $plan['state_sha256'],
+                'history_sha256' => $plan['history_sha256'],
+                'created_at' => time()
+            );
+
+            $previewReady = true;
+
+        } else {
+
+            unset($_SESSION['migration_preview']);
+        }
 
     } catch (Throwable $e) {
+
+        unset($_SESSION['migration_preview']);
 
         error_log(
             '[MIGRATION PREFLIGHT] ' . $e->getMessage()
@@ -1301,14 +1331,23 @@ pre {
 <?php if ($result === null && $error === null): ?>
 
 <form method="POST">
+
     <input
         type="hidden"
         name="csrf_token"
         value="<?= migration_h(admin_csrf_token()) ?>"
     >
+
+    <input
+        type="hidden"
+        name="action"
+        value="prepare_confirmation"
+    >
+
     <button type="submit">
-        اجرای بررسی اولیه
+        بررسی و آماده‌سازی تأیید مهاجرت
     </button>
+
 </form>
 
 <?php endif; ?>
@@ -1319,7 +1358,23 @@ pre {
 <pre><?= migration_h(implode("\n", $result)) ?></pre>
 
 <?php endif; ?>
+<?php if ($previewReady): ?>
 
+<div class="warning">
+
+    بررسی موفق بود و مرحله آماده‌سازی تأیید انجام شد.
+
+    <br>
+
+    هنوز هیچ داده‌ای به SQLite منتقل نشده است.
+
+    <br>
+
+    اجرای مهاجرت واقعی در این مرحله غیرفعال است.
+
+</div>
+
+<?php endif; ?>
 <?php if ($error !== null): ?>
 
 <div class="error">
