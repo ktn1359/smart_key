@@ -932,7 +932,270 @@ function migration_run_preflight(
 		return $report;
 }	
 
+function migration_execute_transactional_plan()
+{
+    $gate = storage_gate_acquire();
 
+    try {
+
+        // تهیه Snapshot و اعتبارسنجی مجدد،
+        // در حالی که storage_gate همچنان در اختیار ماست.
+        $plan = migration_run_preflight(true, true);
+
+        if (
+            !is_array($plan) ||
+            empty($plan['ok'])
+        ) {
+            throw new RuntimeException(
+                'MIGRATION_PREFLIGHT_FAILED'
+            );
+        }
+
+        require_once DIR . '/database.php';
+
+        $pdo = app_db();
+
+        $pdo->exec('PRAGMA foreign_keys = ON');
+
+        $pdo->beginTransaction();
+
+        try {
+
+            // کنترل مجدد دیتابیس داخل تراکنش
+            $version = (int)$pdo
+                ->query('PRAGMA user_version')
+                ->fetchColumn();
+
+            $applicationId = (int)$pdo
+                ->query('PRAGMA application_id')
+                ->fetchColumn();
+
+            $deviceCount = (int)$pdo
+                ->query('SELECT COUNT(*) FROM devices')
+                ->fetchColumn();
+
+            $historyCount = (int)$pdo
+                ->query('SELECT COUNT(*) FROM device_history')
+                ->fetchColumn();
+
+            if ($version !== DB_SCHEMA_VERSION) {
+                throw new RuntimeException(
+                    'DATABASE_SCHEMA_VERSION_MISMATCH'
+                );
+            }
+
+            if ($applicationId !== 0) {
+                throw new RuntimeException(
+                    'DATABASE_APPLICATION_ID_NOT_ZERO'
+                );
+            }
+
+            if ($deviceCount !== 0 || $historyCount !== 0) {
+                throw new RuntimeException(
+                    'DATABASE_NOT_EMPTY'
+                );
+            }
+
+            // ---------------------------------
+            // درج دستگاه‌ها
+            // ---------------------------------
+
+            $deviceColumns = array(
+                'mac',
+                'project_name',
+                'ip',
+                'device_info',
+                'device_info_2',
+                'device_type',
+                'relay_cap',
+                'touch_cap',
+                'relay_count',
+                'touch_count',
+                'relays_json',
+                'touches_json',
+                'relay_raw_hex',
+                'touch_raw_hex',
+                'timer_count',
+                'has_ackver',
+                'timers_json',
+                'ack_versions_json',
+                'reported',
+                'desired',
+                'last_counter',
+                'last_seen',
+                'relay_next_version_json',
+                'relay_commands_json',
+                'last_packet_json',
+                'packet_length',
+                'raw_hex',
+                'remote_addr',
+                'extra_data_json',
+                'created_at',
+                'updated_at'
+            );
+
+            $devicePlaceholders = implode(
+                ', ',
+                array_fill(0, count($deviceColumns), '?')
+            );
+
+            $deviceSql =
+                'INSERT INTO devices (' .
+                implode(', ', $deviceColumns) .
+                ') VALUES (' .
+                $devicePlaceholders .
+                ')';
+
+            $deviceStmt = $pdo->prepare($deviceSql);
+
+            $insertedDevices = 0;
+
+            foreach ($plan['device_rows'] as $row) {
+$values = array();
+
+                foreach ($deviceColumns as $column) {
+
+                    if (!array_key_exists($column, $row)) {
+                        throw new RuntimeException(
+                            'DEVICE_COLUMN_MISSING: ' . $column
+                        );
+                    }
+
+                    $values[] = $row[$column];
+                }
+
+                $deviceStmt->execute($values);
+                $insertedDevices++;
+            }
+
+            // ---------------------------------
+            // درج تاریخچه
+            // ---------------------------------
+
+            $historyColumns = array(
+                'mac',
+                'event_time',
+                'event_type',
+                'source',
+                'changed_fields_json',
+                'old_values_json',
+                'new_values_json',
+                'old_ip',
+                'new_ip',
+                'packet_json',
+                'remote_addr'
+            );
+
+            $historyPlaceholders = implode(
+                ', ',
+                array_fill(0, count($historyColumns), '?')
+            );
+
+            $historySql =
+                'INSERT INTO device_history (' .
+                implode(', ', $historyColumns) .
+                ') VALUES (' .
+                $historyPlaceholders .
+                ')';
+
+            $historyStmt = $pdo->prepare($historySql);
+
+            $insertedHistory = 0;
+
+            foreach ($plan['history_rows'] as $row) {
+
+                $values = array();
+
+                foreach ($historyColumns as $column) {
+
+                    if (!array_key_exists($column, $row)) {
+                        throw new RuntimeException(
+                            'HISTORY_COLUMN_MISSING: ' . $column
+                        );
+                    }
+
+                    $values[] = $row[$column];
+                }
+
+                $historyStmt->execute($values);
+                $insertedHistory++;
+            }
+
+            // ---------------------------------
+            // کنترل نتیجه پیش از COMMIT
+            // ---------------------------------
+
+            if (
+                $insertedDevices !==
+                count($plan['device_rows'])
+            ) {
+                throw new RuntimeException(
+                    'DEVICE_INSERT_COUNT_MISMATCH'
+                );
+            }
+
+            if (
+                $insertedHistory !==
+                count($plan['history_rows'])
+            ) {
+                throw new RuntimeException(
+                    'HISTORY_INSERT_COUNT_MISMATCH'
+                );
+            }
+
+            $actualDevices = (int)$pdo
+                ->query('SELECT COUNT(*) FROM devices')
+                ->fetchColumn();
+
+            $actualHistory = (int)$pdo
+                ->query('SELECT COUNT(*) FROM device_history')
+                ->fetchColumn();
+
+            if ($actualDevices !== $insertedDevices) {
+                throw new RuntimeException(
+                    'DEVICE_DATABASE_COUNT_MISMATCH'
+                );
+            }
+
+            if ($actualHistory !== $insertedHistory) {
+                throw new RuntimeException(
+                    'HISTORY_DATABASE_COUNT_MISMATCH'
+                );
+            }
+
+            $foreignKeyErrors = $pdo
+                ->query('PRAGMA foreign_key_check')
+                ->fetchAll();
+
+            if (count($foreignKeyErrors) !== 0) {
+                throw new RuntimeException(
+                    'FOREIGN_KEY_CHECK_FAILED'
+                );
+            }
+
+            // فقط پس از موفقیت همه کنترل‌ها
+            $pdo->commit();
+
+            return array(
+                'status' => 'OK',
+                'devices_inserted' => $insertedDevices,
+                'history_inserted' => $insertedHistory
+            );
+
+        } catch (Throwable $e) {
+
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+
+            throw $e;
+        }
+
+    } finally {
+
+        storage_gate_release($gate);
+    }
+}
 	$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
 	if ($method !== 'GET' && $method !== 'POST') {
