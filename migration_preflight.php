@@ -292,11 +292,27 @@ if (!$actual) {
             'DATABASE_SCHEMA_VERSION_MISMATCH: ' . $version
         );
     }
+	
+		$deviceCount = (int)$pdo
+			->query('SELECT COUNT(*) FROM devices')
+			->fetchColumn();
 
-    return array(
-        'version' => $version,
-        'tables' => $schema
-    );
+		$historyCount = (int)$pdo
+			->query('SELECT COUNT(*) FROM device_history')
+			->fetchColumn();
+
+		$applicationId = (int)$pdo
+			->query('PRAGMA application_id')
+			->fetchColumn();
+			
+			
+			return array(
+				'version' => $version,
+				'tables' => $schema,
+				'device_count' => $deviceCount,
+				'history_count' => $historyCount,
+				'application_id' => $applicationId
+			);
 }
 
 function migration_run_preflight()
@@ -429,10 +445,27 @@ function migration_run_preflight()
                 return $timeCompare;
             }
 
-            return strcmp(
-                (string)($a['counter'] ?? ''),
-                (string)($b['counter'] ?? '')
-            );
+				$counterA = (string)($a['counter'] ?? '');
+				$counterB = (string)($b['counter'] ?? '');
+
+				if (
+					ctype_digit($counterA) &&
+					ctype_digit($counterB)
+				) {
+					$counterA = ltrim($counterA, '0');
+					$counterB = ltrim($counterB, '0');
+
+					if ($counterA === '') $counterA = '0';
+					if ($counterB === '') $counterB = '0';
+
+					if (strlen($counterA) !== strlen($counterB)) {
+						return strlen($counterA) <=> strlen($counterB);
+					}
+
+					return strcmp($counterA, $counterB);
+				}
+
+				return strcmp($counterA, $counterB);
         });
 
         $latestPackets[$mac] = end($packets);
@@ -450,6 +483,26 @@ function migration_run_preflight()
         $schema = migration_readonly_schema();
         $report[] = 'DATABASE_SCHEMA_STATUS=OK';
         $report[] = 'DATABASE_SCHEMA_VERSION=' . $schema['version'];
+		$report[] = 'DATABASE_APPLICATION_ID=' .
+		
+		$schema['application_id'];
+
+		$report[] = 'DATABASE_EXISTING_DEVICE_ROWS=' .
+			$schema['device_count'];
+
+		$report[] = 'DATABASE_EXISTING_HISTORY_ROWS=' .
+			$schema['history_count'];
+
+		if (
+			$schema['device_count'] !== 0 ||
+			$schema['history_count'] !== 0
+		) {
+			$errors[] = 'DATABASE_NOT_EMPTY';
+		}
+
+		if ($schema['application_id'] !== 0) {
+			$errors[] = 'DATABASE_APPLICATION_ID_NOT_ZERO';
+		}
 
     } catch (Throwable $e) {
         $errors[] = $e->getMessage();
