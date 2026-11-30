@@ -157,6 +157,27 @@ function migration_json($value)
     );
 }
 
+function migration_compare_decimal($a, $b)
+{
+    $a = (string)$a;
+    $b = (string)$b;
+
+    if (!ctype_digit($a) || !ctype_digit($b)) {
+        return null;
+    }
+
+    $a = ltrim($a, '0');
+    $b = ltrim($b, '0');
+
+    if ($a === '') $a = '0';
+    if ($b === '') $b = '0';
+
+    if (strlen($a) < strlen($b)) return -1;
+    if (strlen($a) > strlen($b)) return 1;
+
+    return strcmp($a, $b);
+}
+
 function migration_semantic_value($packet, $field)
 {
     if ($field === 'relays') {
@@ -543,6 +564,27 @@ function migration_run_preflight()
             continue;
         }
 
+		if (
+			$desired !== null &&
+			strlen($desired) !== strlen($reported)
+		) {
+			$errors[] = 'DESIRED_LENGTH_MISMATCH:' . $mac;
+			continue;
+		}
+
+		if (
+			isset($packet['relay_count']) &&
+			(int)$packet['relay_count'] > 0 &&
+			strlen($reported) !== (int)$packet['relay_count']
+		) {
+			$errors[] = 'REPORTED_RELAY_COUNT_MISMATCH:' . $mac;
+			continue;
+		}
+
+		$reportedRelays = ($reported === '')
+			? array()
+			: array_map('intval', str_split($reported));
+
         $lastCounter = (string)($state['last_counter'] ?? '0');
 
         if (!ctype_digit($lastCounter)) {
@@ -586,9 +628,7 @@ function migration_run_preflight()
             'relay_count' => $packet['relay_count'] ?? null,
             'touch_count' => $packet['touch_count'] ?? null,
 
-            'relays_json' => migration_json(
-                $packet['relays'] ?? array()
-            ),
+            'relays_json' => migration_json($reportedRelays),
 
             'touches_json' => migration_json(
                 $packet['touches'] ?? array()
@@ -616,20 +656,20 @@ function migration_run_preflight()
             'last_seen' => $lastSeen,
 
             'relay_next_version_json' => migration_json(
-                $state['relay_next_version'] ?? array()
-            ),
+			(object)($state['relay_next_version'] ?? array())
+			),
 
-            'relay_commands_json' => migration_json(
-                $state['relay_commands'] ?? array()
-            ),
+			'relay_commands_json' => migration_json(
+				(object)($state['relay_commands'] ?? array())
+			)
 
-            'last_packet_json' => migration_json($packet),
+            'last_packet_json' => migration_json((object)$packet),
 
             'packet_length' => $packet['packet_length'] ?? null,
             'raw_hex' => $packet['raw_hex'] ?? null,
             'remote_addr' => $packet['remote_addr'] ?? null,
 
-            'extra_data_json' => migration_json($extraState),
+            'extra_data_json' => migration_json((object)$extraState),
 
             'created_at' => $lastSeen,
             'updated_at' => $lastSeen
@@ -778,40 +818,54 @@ function migration_run_preflight()
 
         $state = $normalizedDevices[$mac];
 
-        $historyCounter = (string)($packet['counter'] ?? '');
-        $stateCounter = (string)($state['last_counter'] ?? '');
+			$historyCounter = (string)($packet['counter'] ?? '');
+			$stateCounter = (string)($state['last_counter'] ?? '');
 
-        $report[] = 'HISTORY_LAST_COUNTER=' . $historyCounter;
-        $report[] = 'STATE_LAST_COUNTER=' . $stateCounter;
+			$counterOrder = migration_compare_decimal(
+				$historyCounter,
+				$stateCounter
+			);
 
-        $report[] = 'COUNTER_MATCH=' .
-            (
-                $historyCounter !== '' &&
-                $historyCounter === $stateCounter
-                    ? 'YES'
-                    : 'NO'
-            );
+			$report[] = 'HISTORY_LAST_COUNTER=' . $historyCounter;
+			$report[] = 'STATE_LAST_COUNTER=' . $stateCounter;
 
-        $historyTime = migration_packet_time($packet);
-        $stateTime = (int)($state['last_seen'] ?? 0);
+			$report[] = 'COUNTER_MATCH=' .
+				(
+					$counterOrder === 0
+						? 'YES'
+						: 'NO'
+				);
 
-        $report[] = 'HISTORY_LAST_TIMESTAMP=' . $historyTime;
-        $report[] = 'STATE_LAST_SEEN=' . $stateTime;
+			$report[] = 'COUNTER_RELATION=' .
+				(
+					$counterOrder === null
+						? 'INVALID'
+						: (
+							$counterOrder === 0
+								? 'EQUAL'
+								: (
+									$counterOrder < 0
+										? 'STATE_AHEAD'
+										: 'HISTORY_AHEAD'
+								)
+						)
+				);
 
-        $report[] = 'STATE_TIME_DELTA=' .
-            ($stateTime - $historyTime);
-			
-			if (
-            $historyCounter === '' ||
-            $historyCounter !== $stateCounter
-			) {
-				$errors[] =
-					'STATE_HISTORY_COUNTER_MISMATCH:' . $mac;
+			$historyTime = migration_packet_time($packet);
+			$stateTime = (int)($state['last_seen'] ?? 0);
+
+			$report[] = 'HISTORY_LAST_TIMESTAMP=' . $historyTime;
+			$report[] = 'STATE_LAST_SEEN=' . $stateTime;
+
+			$report[] = 'STATE_TIME_DELTA=' .
+				($stateTime - $historyTime);
+
+			if ($counterOrder === null || $counterOrder > 0) {
+				$errors[] = 'INVALID_OR_AHEAD_HISTORY_COUNTER:' . $mac;
 			}
 
-			if ($stateTime !== $historyTime) {
-				$errors[] =
-					'STATE_HISTORY_TIMESTAMP_MISMATCH:' . $mac;
+			if ($stateTime < $historyTime) {
+				$errors[] = 'STATE_TIMESTAMP_BEHIND_HISTORY:' . $mac;
 			}
 			
     }
