@@ -661,7 +661,7 @@ function migration_run_preflight()
 
 			'relay_commands_json' => migration_json(
 				(object)($state['relay_commands'] ?? array())
-			)
+			),
 
             'last_packet_json' => migration_json((object)$packet),
 
