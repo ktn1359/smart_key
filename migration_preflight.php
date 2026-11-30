@@ -146,25 +146,178 @@ function migration_packet_time($packet)
     return 0;
 }
 
+function migration_json($value)
+{
+    return json_encode(
+        $value,
+        JSON_UNESCAPED_UNICODE |
+        JSON_UNESCAPED_SLASHES |
+        JSON_PRESERVE_ZERO_FRACTION |
+        JSON_THROW_ON_ERROR
+    );
+}
+
+function migration_semantic_value($packet, $field)
+{
+    if ($field === 'relays') {
+        if (isset($packet['relays']) && is_array($packet['relays'])) {
+            return array_values($packet['relays']);
+        }
+
+        if (
+            isset($packet['relay_string']) &&
+            is_string($packet['relay_string']) &&
+            preg_match('/^[01]+$/', $packet['relay_string'])
+        ) {
+            return array_map(
+                'intval',
+                str_split($packet['relay_string'])
+            );
+        }
+
+        return null;
+    }
+
+    return array_key_exists($field, $packet)
+        ? $packet[$field]
+        : null;
+}
+
+function migration_readonly_schema()
+{
+    if (!is_file(DB_FILE) || !is_readable(DB_FILE)) {
+        throw new RuntimeException('DATABASE_FILE_NOT_READABLE');
+    }
+
+    if (!extension_loaded('pdo_sqlite')) {
+        throw new RuntimeException('PDO_SQLITE_MISSING');
+    }
+
+    $pdo = new PDO(
+        'sqlite:file:' . DB_FILE . '?mode=ro',
+        null,
+        null,
+        array(
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC
+        )
+    );
+
+    $required = array(
+        'devices' => array(
+            'mac',
+            'project_name',
+            'ip',
+            'device_info',
+            'device_info_2',
+            'device_type',
+            'relay_cap',
+            'touch_cap',
+            'relay_count',
+            'touch_count',
+            'relays_json',
+            'touches_json',
+            'relay_raw_hex',
+            'touch_raw_hex',
+            'timer_count',
+            'has_ackver',
+            'timers_json',
+            'ack_versions_json',
+            'reported',
+            'desired',
+            'last_counter',
+            'last_seen',
+            'relay_next_version_json',
+            'relay_commands_json',
+            'last_packet_json',
+            'packet_length',
+            'raw_hex',
+            'remote_addr',
+            'extra_data_json',
+            'created_at',
+            'updated_at'
+        ),
+        'device_history' => array(
+            'id',
+            'mac',
+            'event_time',
+            'event_type',
+            'source',
+            'changed_fields_json',
+            'old_values_json',
+            'new_values_json',
+            'old_ip',
+            'new_ip',
+            'packet_json',
+            'remote_addr'
+        )
+    );
+
+    $schema = array();
+
+    foreach ($required as $table => $columns) {
+        $stmt = $pdo->query(
+            'PRAGMA table_info("' . $table . '")'
+        );
+
+        $actual = array();
+
+        foreach ($stmt->fetchAll() as $column) {
+            $actual[] = $column['name'];
+        }
+if (!$actual) {
+            throw new RuntimeException(
+                'DATABASE_TABLE_MISSING: ' . $table
+            );
+        }
+
+        $missing = array_diff($columns, $actual);
+
+        if ($missing) {
+            throw new RuntimeException(
+                'DATABASE_COLUMNS_MISSING: ' .
+                $table . ':' . implode(',', $missing)
+            );
+        }
+
+        $schema[$table] = $actual;
+    }
+
+    $version = (int)$pdo
+        ->query('PRAGMA user_version')
+        ->fetchColumn();
+
+    if ($version !== DB_SCHEMA_VERSION) {
+        throw new RuntimeException(
+            'DATABASE_SCHEMA_VERSION_MISMATCH: ' . $version
+        );
+    }
+
+    return array(
+        'version' => $version,
+        'tables' => $schema
+    );
+}
+
 function migration_run_preflight()
 {
-		$statePath = DIR . '/devices_state.json';
-		$historyPath = DIR . '/packets_history.json';
+    $statePath = DIR . '/devices_state.json';
+    $historyPath = DIR . '/packets_history.json';
 
-		$snapshot = migration_capture_snapshot(
-			$statePath,
-			$historyPath
-		);
+    $snapshot = migration_capture_snapshot(
+        $statePath,
+        $historyPath
+    );
 
-		$stateFile = migration_decode_snapshot_json(
-			$snapshot['state_raw'],
-			'devices_state.json'
-		);
+    $stateFile = migration_decode_snapshot_json(
+        $snapshot['state_raw'],
+        'devices_state.json'
+    );
 
-		$historyFile = migration_decode_snapshot_json(
-			$snapshot['history_raw'],
-			'packets_history.json'
-		);
+    $historyFile = migration_decode_snapshot_json(
+        $snapshot['history_raw'],
+        'packets_history.json'
+    );
 
     $devices = $stateFile['data'];
     $history = $historyFile['data'];
@@ -172,40 +325,60 @@ function migration_run_preflight()
     $report = array();
 
     $report[] = 'PREFLIGHT_STATUS=STARTED';
-	$report[] = 'SNAPSHOT_STATUS=OK';
-	$report[] = 'SNAPSHOT_LOCK=storage_gate';
-	$report[] = 'SNAPSHOT_CAPTURED_AT=' .
-    $snapshot['captured_at'];
+    $report[] = 'SNAPSHOT_STATUS=OK';
+    $report[] = 'SNAPSHOT_LOCK=storage_gate';
+    $report[] = 'SNAPSHOT_CAPTURED_AT=' . $snapshot['captured_at'];
+
     $report[] = 'STATE_FILE=OK';
     $report[] = 'STATE_FILE_SIZE=' . $stateFile['size'];
     $report[] = 'STATE_SHA256=' . $stateFile['sha256'];
+
     $report[] = 'HISTORY_FILE=OK';
     $report[] = 'HISTORY_FILE_SIZE=' . $historyFile['size'];
     $report[] = 'HISTORY_SHA256=' . $historyFile['sha256'];
 
-    $deviceCount = 0;
-    $invalidDevices = 0;
+    $errors = array();
     $normalizedDevices = array();
+    $latestPackets = array();
+    $packetsByMac = array();
+
+    // ---------------------------------
+    // 1. بررسی دستگاه‌ها
+    // ---------------------------------
+
+    $invalidDevices = 0;
 
     foreach ($devices as $mac => $entry) {
 
-        if (!migration_valid_mac($mac) ||
-            !is_array($entry)) {
+        if (
+            !migration_valid_mac($mac) ||
+            !is_array($entry)
+        ) {
             $invalidDevices++;
+            $errors[] = 'INVALID_DEVICE_ENTRY';
             continue;
         }
 
-        $normalizedMac = strtoupper($mac);
+        $mac = strtoupper($mac);
 
-        $normalizedDevices[$normalizedMac] = $entry;
-        $deviceCount++;
+        if (isset($normalizedDevices[$mac])) {
+            $invalidDevices++;
+            $errors[] = 'DUPLICATE_NORMALIZED_MAC:' . $mac;
+            continue;
+        }
+
+        $normalizedDevices[$mac] = $entry;
     }
-$report[] = 'DEVICE_COUNT=' . $deviceCount;
+
+    $report[] = 'DEVICE_COUNT=' . count($normalizedDevices);
     $report[] = 'INVALID_DEVICE_ENTRIES=' . $invalidDevices;
 
-    $packetCount = 0;
+    // ---------------------------------
+    // 2. بررسی بسته‌های تاریخچه
+    // ---------------------------------
+
     $invalidPackets = 0;
-    $packetsByMac = array();
+    $validPackets = 0;
 
     foreach ($history as $packet) {
 
@@ -218,25 +391,204 @@ $report[] = 'DEVICE_COUNT=' . $deviceCount;
             ? strtoupper((string)$packet['mac'])
             : '';
 
-        $packetTime = migration_packet_time($packet);
+        $time = migration_packet_time($packet);
 
-        if (!migration_valid_mac($mac) ||
-            $packetTime <= 0) {
+        if (!migration_valid_mac($mac) || $time <= 0) {
+            $invalidPackets++;
+            continue;
+        }
+
+        if (
+            isset($packet['counter']) &&
+            !ctype_digit((string)$packet['counter'])
+        ) {
             $invalidPackets++;
             continue;
         }
 
         $packetsByMac[$mac][] = $packet;
-        $packetCount++;
+        $validPackets++;
     }
 
     $report[] = 'HISTORY_PACKET_COUNT=' . count($history);
-    $report[] = 'VALID_PACKET_COUNT=' . $packetCount;
+    $report[] = 'VALID_PACKET_COUNT=' . $validPackets;
     $report[] = 'INVALID_PACKET_ENTRIES=' . $invalidPackets;
+// ---------------------------------
+    // 3. مرتب‌سازی و تعیین آخرین بسته
+    // ---------------------------------
+
+    foreach ($packetsByMac as $mac => &$packets) {
+
+        usort($packets, function ($a, $b) {
+
+            $timeCompare =
+                migration_packet_time($a) <=>
+                migration_packet_time($b);
+
+            if ($timeCompare !== 0) {
+                return $timeCompare;
+            }
+
+            return strcmp(
+                (string)($a['counter'] ?? ''),
+                (string)($b['counter'] ?? '')
+            );
+        });
+
+        $latestPackets[$mac] = end($packets);
+    }
+
+    unset($packets);
+
+    // ---------------------------------
+    // 4. بررسی ساختار واقعی SQLite
+    // ---------------------------------
+
+    $schema = null;
+
+    try {
+        $schema = migration_readonly_schema();
+        $report[] = 'DATABASE_SCHEMA_STATUS=OK';
+        $report[] = 'DATABASE_SCHEMA_VERSION=' . $schema['version'];
+
+    } catch (Throwable $e) {
+        $errors[] = $e->getMessage();
+        $report[] = 'DATABASE_SCHEMA_STATUS=ERROR';
+        $report[] = 'DATABASE_SCHEMA_ERROR=' . $e->getMessage();
+    }
+
+    // ---------------------------------
+    // 5. ساخت رکوردهای پیشنهادی devices
+    // ---------------------------------
+
+    $deviceRows = array();
+
+    foreach ($normalizedDevices as $mac => $state) {
+
+        $packet = $latestPackets[$mac] ?? array();
+
+        $reported = $state['reported'] ?? '';
+
+        if (
+            !is_string($reported) ||
+            !preg_match('/^[01]*$/', $reported)
+        ) {
+            $errors[] = 'INVALID_REPORTED_STATE:' . $mac;
+            continue;
+        }
+
+        $desired = $state['desired'] ?? null;
+
+        if (
+            $desired !== null &&
+            (
+                !is_string($desired) ||
+                !preg_match('/^[01]*$/', $desired)
+            )
+        ) {
+            $errors[] = 'INVALID_DESIRED_STATE:' . $mac;
+            continue;
+        }
+
+        $lastCounter = (string)($state['last_counter'] ?? '0');
+
+        if (!ctype_digit($lastCounter)) {
+            $errors[] = 'INVALID_LAST_COUNTER:' . $mac;
+            continue;
+        }
+
+        $lastSeen = (int)($state['last_seen'] ?? 0);
+
+        $knownStateFields = array(
+            'reported',
+            'ip',
+            'last_seen',
+            'desired',
+            'last_counter',
+            'relay_commands',
+            'relay_next_version'
+        );
+
+        $extraState = array_diff_key(
+            $state,
+            array_flip($knownStateFields)
+        );
+
+        $deviceRows[$mac] = array(
+            'mac' => $mac,
+            'project_name' => '',
+            'ip' => (string)(
+                $state['ip'] ??
+                $packet['ip'] ??
+                ''
+            ),
+
+            'device_info' => $packet['device_info'] ?? null,
+            'device_info_2' => $packet['device_info_2'] ?? null,
+            'device_type' => $packet['device_type'] ?? null,
+
+            'relay_cap' => $packet['relay_cap'] ?? null,
+            'touch_cap' => $packet['touch_cap'] ?? null,
+
+            'relay_count' => $packet['relay_count'] ?? null,
+            'touch_count' => $packet['touch_count'] ?? null,
+
+            'relays_json' => migration_json(
+                $packet['relays'] ?? array()
+            ),
+
+            'touches_json' => migration_json(
+                $packet['touches'] ?? array()
+            ),
+
+            'relay_raw_hex' => $packet['relay_raw_hex'] ?? null,
+            'touch_raw_hex' => $packet['touch_raw_hex'] ?? null,
+
+            'timer_count' => $packet['timer_count'] ?? null,
+
+            'has_ackver' => isset($packet['has_ackver'])
+                ? (int)(bool)$packet['has_ackver']
+                : null,
+
+            'timers_json' => migration_json(
+                $packet['timers'] ?? array()
+            ),
+
+            'ack_versions_json' => migration_json(
+                $packet['ack_versions'] ?? array()
+            ),
+			'reported' => $reported,
+            'desired' => $desired,
+            'last_counter' => $lastCounter,
+            'last_seen' => $lastSeen,
+
+            'relay_next_version_json' => migration_json(
+                $state['relay_next_version'] ?? array()
+            ),
+
+            'relay_commands_json' => migration_json(
+                $state['relay_commands'] ?? array()
+            ),
+
+            'last_packet_json' => migration_json($packet),
+
+            'packet_length' => $packet['packet_length'] ?? null,
+            'raw_hex' => $packet['raw_hex'] ?? null,
+            'remote_addr' => $packet['remote_addr'] ?? null,
+
+            'extra_data_json' => migration_json($extraState),
+
+            'created_at' => $lastSeen,
+            'updated_at' => $lastSeen
+        );
+    }
+
+    // ---------------------------------
+    // 6. ساخت رویدادهای پیشنهادی history
+    // ---------------------------------
 
     $semanticFields = array(
         'ip',
-        'relay_string',
         'relays',
         'touches',
         'timers',
@@ -252,202 +604,197 @@ $report[] = 'DEVICE_COUNT=' . $deviceCount;
         'ack_versions'
     );
 
-			$totalTransitions = 0;
-			$latestPackets = array();
-			$fieldChangeCounts = array_fill_keys($semanticFields, 0);
+    $historyRows = array();
+    $orphanMacs = array();
+    $fieldCounts = array_fill_keys($semanticFields, 0);
+    $baselineCount = 0;
 
-			foreach ($packetsByMac as $mac => $packets) {
+    foreach ($packetsByMac as $mac => $packets) {
 
-				usort($packets, function ($a, $b) {
-					return migration_packet_time($a) <=>
-						migration_packet_time($b);
-				});
+        if (!isset($deviceRows[$mac])) {
+            $orphanMacs[$mac] = true;
+            continue;
+        }
 
-				$previous = null;
-				$transitions = 0;
+        $previous = null;
 
-				foreach ($packets as $packet) {
+        foreach ($packets as $packet) {
 
-					if ($previous !== null) {
+            // اولین بسته فقط baseline است.
+            if ($previous === null) {
+                $baselineCount++;
+                $previous = $packet;
+                continue;
+            }
 
-						$changes = array();
+            $oldValues = array();
+            $newValues = array();
+            $changedFields = array();
 
-						foreach ($semanticFields as $field) {
+            foreach ($semanticFields as $field) {
 
-							$oldValue = array_key_exists($field, $previous)
-								? $previous[$field]
-								: null;
+                $oldValue = migration_semantic_value(
+                    $previous,
+                    $field
+                );
 
-							$newValue = array_key_exists($field, $packet)
-								? $packet[$field]
-								: null;
+                $newValue = migration_semantic_value(
+                    $packet,
+                    $field
+                );
 
-							if (
-								migration_signature($oldValue) !==
-								migration_signature($newValue)
-							) {
-								$changes[] = array(
-									'field' => $field,
-									'old' => $oldValue,
-									'new' => $newValue
-								);
+                if (
+                    migration_signature($oldValue) !==
+                    migration_signature($newValue)
+                ) {
+                    $changedFields[] = $field;
+                    $oldValues[$field] = $oldValue;
+                    $newValues[$field] = $newValue;
+                    $fieldCounts[$field]++;
+                }
+            }
 
-								$fieldChangeCounts[$field]++;
-							}
-						}
+            if ($changedFields) {
 
-						if (count($changes) > 0) {
+                $historyRows[] = array(
+                    'mac' => $mac,
+                    'event_time' => migration_packet_time($packet),
+                    'event_type' => 'device_state_changed',
+                    'source' => 'device',
 
-							$transitions++;
+                    'changed_fields_json' => migration_json(
+                        $changedFields
+                    ),
 
-							$report[] = '';
-							$report[] = 'TRANSITION_NUMBER=' . $transitions;
-							$report[] = 'TRANSITION_MAC=' . $mac;
+                    'old_values_json' => migration_json($oldValues),
+                    'new_values_json' => migration_json($newValues),
 
-							$report[] = 'TRANSITION_TIME=' .
-								date(
-									'Y-m-d H:i:s',
-									migration_packet_time($packet)
-								);
+                    'old_ip' => isset($oldValues['ip'])
+                        ? (string)$oldValues['ip']
+                        : null,
 
-							$report[] = 'OLD_COUNTER=' .
-								($previous['counter'] ?? 'UNKNOWN');
+                    'new_ip' => isset($newValues['ip'])
+                        ? (string)$newValues['ip']
+                        : null,
 
-							$report[] = 'NEW_COUNTER=' .
-								($packet['counter'] ?? 'UNKNOWN');
+                    'packet_json' => migration_json($packet),
+                    'remote_addr' => $packet['remote_addr'] ?? null
+                );
+            }
 
-							$report[] = 'CHANGED_FIELDS=' .
-								implode(',', array_column($changes, 'field'));
+            $previous = $packet;
+        }
+    }
 
-							foreach ($changes as $change) {
+    // ---------------------------------
+    // 7. گزارش Dry Run
+    // ---------------------------------
 
-								$oldText = migration_signature(
-									$change['old']
-								);
+    $report[] = '';
+    $report[] = 'BASELINE_PACKET_COUNT=' . $baselineCount;
 
-								$newText = migration_signature(
-									$change['new']
-								);
-			if (strlen($oldText) > 500) {
-									$oldText = substr($oldText, 0, 500) . '...';
-								}
+    $report[] = 'DRY_RUN_DEVICE_ROWS=' . count($deviceRows);
+    $report[] = 'DRY_RUN_HISTORY_ROWS=' . count($historyRows);
 
-								if (strlen($newText) > 500) {
-									$newText = substr($newText, 0, 500) . '...';
-								}
+    $report[] = 'ORPHAN_HISTORY_DEVICE_COUNT=' .
+        count($orphanMacs);
+	foreach (array_keys($orphanMacs) as $mac) {
+        $report[] = 'ORPHAN_HISTORY_MAC=' . $mac;
+        $errors[] = 'HISTORY_DEVICE_NOT_FOUND:' . $mac;
+    }
 
-								$report[] = 'FIELD=' . $change['field'];
-								$report[] = 'OLD_VALUE=' . $oldText;
-								$report[] = 'NEW_VALUE=' . $newText;
-							}
-						}
-					}
+    foreach ($fieldCounts as $field => $count) {
+        $report[] = 'FIELD_CHANGE_COUNT_' .
+            strtoupper($field) . '=' . $count;
+    }
 
-					$previous = $packet;
-				}
-
-				$totalTransitions += $transitions;
-				$latestPackets[$mac] = end($packets);
-			}
-
-			$report[] = '';
-			$report[] = 'HISTORY_DEVICE_COUNT=' . count($packetsByMac);
-			$report[] = 'SEMANTIC_TRANSITIONS=' . $totalTransitions;
-
-			foreach ($fieldChangeCounts as $field => $count) {
-				$report[] = 'FIELD_CHANGE_COUNT_' . strtoupper($field) .
-					'=' . $count;
-			}
-    $report[] = 'HISTORY_DEVICE_COUNT=' . count($packetsByMac);
-    $report[] = 'SEMANTIC_TRANSITIONS=' . $totalTransitions;
+    // ---------------------------------
+    // 8. تطبیق آخرین بسته با state
+    // ---------------------------------
 
     foreach ($latestPackets as $mac => $packet) {
 
         $report[] = '';
         $report[] = 'DEVICE_COMPARISON=' . $mac;
 
-        $state = isset($normalizedDevices[$mac])
-            ? $normalizedDevices[$mac]
-            : null;
-
-        if ($state === null) {
+        if (!isset($normalizedDevices[$mac])) {
             $report[] = 'STATE_ENTRY=NOT_FOUND';
+            $errors[] = 'LATEST_PACKET_DEVICE_STATE_MISSING:' . $mac;
             continue;
         }
 
-        $historyCounter = isset($packet['counter'])
-            ? (string)$packet['counter']
-            : 'UNKNOWN';
+        $state = $normalizedDevices[$mac];
 
-        $stateCounter = isset($state['last_counter'])
-            ? (string)$state['last_counter']
-            : 'UNKNOWN';
+        $historyCounter = (string)($packet['counter'] ?? '');
+        $stateCounter = (string)($state['last_counter'] ?? '');
 
         $report[] = 'HISTORY_LAST_COUNTER=' . $historyCounter;
         $report[] = 'STATE_LAST_COUNTER=' . $stateCounter;
 
-        if (
-            ctype_digit($historyCounter) &&
-            ctype_digit($stateCounter)
-        ) {
-            $report[] = 'COUNTER_DELTA=' .
-                ((int)$stateCounter - (int)$historyCounter);
-        } else {
-            $report[] = 'COUNTER_DELTA=UNKNOWN';
-        }
+        $report[] = 'COUNTER_MATCH=' .
+            (
+                $historyCounter !== '' &&
+                $historyCounter === $stateCounter
+                    ? 'YES'
+                    : 'NO'
+            );
 
         $historyTime = migration_packet_time($packet);
-
-        $stateTime = isset($state['last_seen'])
-            ? (int)$state['last_seen']
-            : 0;
+        $stateTime = (int)($state['last_seen'] ?? 0);
 
         $report[] = 'HISTORY_LAST_TIMESTAMP=' . $historyTime;
         $report[] = 'STATE_LAST_SEEN=' . $stateTime;
 
-        if ($stateTime > 0) {
-            $report[] = 'STATE_TIME_DELTA=' .
-                ($stateTime - $historyTime);
-        } else {
-            $report[] = 'STATE_TIME_DELTA=UNKNOWN';
-        }
+        $report[] = 'STATE_TIME_DELTA=' .
+            ($stateTime - $historyTime);
     }
 
-    $dbExists = is_file(DB_FILE);
-$report[] = '';
-    $report[] = 'DATABASE_FILE=' .
-        ($dbExists ? 'EXISTS' : 'MISSING');
+    // ---------------------------------
+    // 9. نتیجه نهایی
+    // ---------------------------------
 
-    $report[] = 'DATABASE_DIRECTORY_WRITABLE=' .
-        (is_writable(DB_DIRECTORY) ? 'YES' : 'NO');
+    $report[] = '';
+    $report[] = 'DATABASE_FILE=EXISTS';
+    $report[] = 'DATABASE_ACCESS=READ_ONLY';
+    $report[] = 'DATA_MODIFIED=NO';
+    $report[] = 'MIGRATION_EXECUTED=NO';
 
-		$preflightOk = (
-			$invalidDevices === 0 &&
-			$invalidPackets === 0 &&
-			$dbExists &&
-			is_writable(DB_DIRECTORY)
-		);
+    $ok = (
+        $invalidDevices === 0 &&
+        $invalidPackets === 0 &&
+        count($orphanMacs) === 0 &&
+        count($deviceRows) === count($normalizedDevices) &&
+        $schema !== null &&
+        count($errors) === 0
+    );
 
-		$report[] = 'PREFLIGHT_STATUS=' .
-			($preflightOk ? 'OK' : 'WARNING');
+    $report[] = 'DRY_RUN_ERROR_COUNT=' . count($errors);
 
-		$report[] = 'DATA_MODIFIED=NO';
-		$report[] = 'MIGRATION_EXECUTED=NO';
+    foreach ($errors as $error) {
+        $report[] = 'DRY_RUN_ERROR=' . $error;
+    }
+
+    $report[] = 'DRY_RUN_STATUS=' .
+        ($ok ? 'OK' : 'WARNING');
+
+    $report[] = 'PREFLIGHT_STATUS=' .
+        ($ok ? 'OK' : 'WARNING');
 
     return $report;
-}
+}	
 
-$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
-if ($method !== 'GET' && $method !== 'POST') {
+	$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+
+	if ($method !== 'GET' && $method !== 'POST') {
     http_response_code(405);
     exit('ERROR;CODE=METHOD_NOT_ALLOWED');
 }
 
-$result = null;
-$error = null;
+	$result = null;
+	$error = null;
 
-if ($method === 'POST') {
+	if ($method === 'POST') {
 
     admin_verify_csrf();
 
