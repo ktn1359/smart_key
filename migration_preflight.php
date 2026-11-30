@@ -78,9 +78,14 @@ function migration_decode_snapshot_json($raw, $name)
 
 function migration_capture_snapshot(
     $statePath,
-    $historyPath
+    $historyPath,
+    $gateHeld = false
 ) {
-    $gate = storage_gate_acquire();
+    $gate = null;
+
+    if (!$gateHeld) {
+        $gate = storage_gate_acquire();
+    }
 
     try {
 
@@ -118,7 +123,10 @@ function migration_capture_snapshot(
         );
 
     } finally {
-        storage_gate_release($gate);
+
+        if (!$gateHeld) {
+            storage_gate_release($gate);
+        }
     }
 }
 
@@ -336,15 +344,19 @@ if (!$actual) {
 			);
 }
 
-function migration_run_preflight()
+function migration_run_preflight(
+    $includePlan = false,
+    $gateHeld = false
+)
 {
     $statePath = DIR . '/devices_state.json';
     $historyPath = DIR . '/packets_history.json';
 
-    $snapshot = migration_capture_snapshot(
-        $statePath,
-        $historyPath
-    );
+		$snapshot = migration_capture_snapshot(
+			$statePath,
+			$historyPath,
+			$gateHeld
+		);
 
     $stateFile = migration_decode_snapshot_json(
         $snapshot['state_raw'],
@@ -901,7 +913,23 @@ function migration_run_preflight()
     $report[] = 'PREFLIGHT_STATUS=' .
         ($ok ? 'OK' : 'WARNING');
 
-    return $report;
+    if ($includePlan) {
+
+    return array(
+        'ok' => $ok,
+        'report' => $report,
+        'device_rows' => $deviceRows,
+        'history_rows' => $historyRows,
+        'errors' => $errors,
+
+        'state_sha256' => $stateFile['sha256'],
+        'history_sha256' => $historyFile['sha256'],
+
+        'captured_at' => $snapshot['captured_at']
+			);
+		}
+
+		return $report;
 }	
 
 
