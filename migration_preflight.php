@@ -932,7 +932,10 @@ function migration_run_preflight(
 		return $report;
 }	
 
-function migration_execute_transactional_plan()
+function migration_execute_transactional_plan(
+    $expectedStateSha256,
+    $expectedHistorySha256
+)
 {
     $gate = storage_gate_acquire();
 
@@ -950,6 +953,22 @@ function migration_execute_transactional_plan()
                 'MIGRATION_PREFLIGHT_FAILED'
             );
         }
+		if (
+			!is_string($expectedStateSha256) ||
+			!is_string($expectedHistorySha256) ||
+			!hash_equals(
+				$expectedStateSha256,
+				$plan['state_sha256']
+			) ||
+			!hash_equals(
+				$expectedHistorySha256,
+				$plan['history_sha256']
+			)
+		) {
+			throw new RuntimeException(
+				'SOURCE_JSON_CHANGED_AFTER_PREVIEW'
+			);
+		}
 
         require_once DIR . '/database.php';
 
@@ -1051,7 +1070,7 @@ function migration_execute_transactional_plan()
             $insertedDevices = 0;
 
             foreach ($plan['device_rows'] as $row) {
-$values = array();
+	$values = array();
 
                 foreach ($deviceColumns as $column) {
 
@@ -1196,6 +1215,8 @@ $values = array();
         storage_gate_release($gate);
     }
 }
+	
+	
 	$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
 	if ($method !== 'GET' && $method !== 'POST') {
@@ -1206,6 +1227,7 @@ $values = array();
 $result = null;
 $error = null;
 $previewReady = false;
+$migrationResult = null;
 
 if ($method === 'POST') {
 
@@ -1215,45 +1237,89 @@ if ($method === 'POST') {
 
         $action = $_POST['action'] ?? '';
 
-        if ($action !== 'prepare_confirmation') {
+        if ($action === 'prepare_confirmation') {
+
+            unset($_SESSION['migration_preview']);
+
+            $plan = migration_run_preflight(true, false);
+
+            $result = $plan['report'];
+
+            if (!empty($plan['ok'])) {
+
+                $_SESSION['migration_preview'] = array(
+                    'token' => bin2hex(random_bytes(32)),
+                    'state_sha256' => $plan['state_sha256'],
+                    'history_sha256' => $plan['history_sha256'],
+                    'created_at' => time()
+                );
+
+                $previewReady = true;
+            }
+
+        } elseif ($action === 'execute_migration') {
+
+            $preview = $_SESSION['migration_preview'] ?? null;
+
+            $postedToken = $_POST['preview_token'] ?? '';
+
+            if (
+                !is_array($preview) ||
+                !isset($preview['token']) ||
+                !is_string($postedToken) ||
+                !hash_equals($preview['token'], $postedToken)
+            ) {
+                throw new RuntimeException(
+                    'INVALID_OR_USED_MIGRATION_TOKEN'
+                );
+            }
+
+            if (
+                !isset($preview['created_at']) ||
+                time() < $preview['created_at'] ||
+                (time() - $preview['created_at']) > 600
+            ) {
+                unset($_SESSION['migration_preview']);
+
+                throw new RuntimeException(
+                    'MIGRATION_PREVIEW_EXPIRED'
+                );
+            }
+
+            if (
+                ($_POST['confirm_migration'] ?? '') !== 'YES'
+            ) {
+                throw new RuntimeException(
+                    'MIGRATION_CONFIRMATION_REQUIRED'
+                );
+            }
+
+            // توکن یک‌بارمصرف است.
+            unset($_SESSION['migration_preview']);
+
+            $migrationResult =
+                migration_execute_transactional_plan(
+                    $preview['state_sha256'],
+                    $preview['history_sha256']
+                );
+
+        } else {
+
             throw new RuntimeException(
                 'INVALID_MIGRATION_ACTION'
             );
         }
 
-        $plan = migration_run_preflight(true, false);
-
-        $result = $plan['report'];
-
-        if (!empty($plan['ok'])) {
-
-            $_SESSION['migration_preview'] = array(
-                'token' => bin2hex(random_bytes(32)),
-                'state_sha256' => $plan['state_sha256'],
-                'history_sha256' => $plan['history_sha256'],
-                'created_at' => time()
-            );
-
-            $previewReady = true;
-
-        } else {
-
-            unset($_SESSION['migration_preview']);
-        }
-
     } catch (Throwable $e) {
 
-        unset($_SESSION['migration_preview']);
-
         error_log(
-            '[MIGRATION PREFLIGHT] ' . $e->getMessage()
+            '[MIGRATION] ' . $e->getMessage()
         );
 
         $error = $e->getMessage();
         http_response_code(500);
     }
 }
-
 ?>
 <!DOCTYPE html>
 <html lang="fa" dir="rtl">
@@ -1320,12 +1386,13 @@ pre {
 <h2>بررسی اولیه مهاجرت JSON به SQLite</h2>
 
 <p>
-این ابزار فقط داده‌ها را می‌خواند و گزارش تهیه می‌کند.
-هیچ اطلاعاتی تغییر یا حذف نمی‌شود.
+بررسی اولیه فقط داده‌ها را می‌خواند.
+انتقال اطلاعات به SQLite فقط پس از تأیید نهایی انجام می‌شود.
 </p>
 
 <div class="warning">
-اجرای این بررسی به معنی شروع مهاجرت واقعی نیست.
+فایل‌های JSON در جریان مهاجرت حذف یا تغییر داده نمی‌شوند.
+اجرای مهاجرت واقعی غیرقابل برگشت خودکار است.
 </div>
 
 <?php if ($result === null && $error === null): ?>
@@ -1375,6 +1442,69 @@ pre {
 </div>
 
 <?php endif; ?>
+
+<?php if ($previewReady): ?>
+<h3>تأیید نهایی مهاجرت</h3>
+
+<div class="warning">
+    با تأیید این مرحله، اطلاعات JSON به SQLite منتقل می‌شوند.
+    این عملیات فقط یک بار مجاز است.
+</div>
+
+<form method="POST">
+
+    <input
+        type="hidden"
+        name="csrf_token"
+        value="<?= migration_h(admin_csrf_token()) ?>"
+    >
+
+    <input
+        type="hidden"
+        name="action"
+        value="execute_migration"
+    >
+
+    <input
+        type="hidden"
+        name="preview_token"
+        value="<?= migration_h(
+            $_SESSION['migration_preview']['token']
+        ) ?>"
+    >
+
+    <label>
+        <input
+            type="checkbox"
+            name="confirm_migration"
+            value="YES"
+            required
+        >
+        انتقال اطلاعات به SQLite را تأیید می‌کنم.
+    </label>
+
+    <br><br>
+
+    <button type="submit">
+        اجرای نهایی مهاجرت
+    </button>
+
+</form>
+
+<?php endif; ?>
+
+<?php if ($migrationResult !== null): ?>
+
+<h3>نتیجه مهاجرت</h3>
+
+<pre><?= migration_h(
+    "MIGRATION_STATUS=" . $migrationResult['status'] . "\n" .
+    "DEVICES_INSERTED=" . $migrationResult['devices_inserted'] . "\n" .
+    "HISTORY_INSERTED=" . $migrationResult['history_inserted']
+) ?></pre>
+
+<?php endif; ?>
+
 <?php if ($error !== null): ?>
 
 <div class="error">
