@@ -18,7 +18,8 @@ function handle_relay_push()
         !preg_match('/^(0|[1-9][0-9]?)$/', $post['CHANNEL'])) {
         fail(400, 'BAD_CHANNEL');
     }
-if (!isset($post['STATE']) ||
+
+    if (!isset($post['STATE']) ||
         !preg_match('/^[01]$/', $post['STATE'])) {
         fail(400, 'BAD_STATE');
     }
@@ -35,131 +36,102 @@ if (!isset($post['STATE']) ||
 
     $macHex = strtoupper($post['MAC']);
     $macRaw = hex2bin($macHex);
-    $mac = strtoupper(
-        implode(':', str_split($macHex, 2))
-    );
+    $mac = strtoupper(implode(':', str_split($macHex, 2)));
 
     $channel = (int)$post['CHANNEL'];
     $state = (int)$post['STATE'];
     $counter = $post['COUNTER'];
     $signature = hex2bin($post['SIGNATURE']);
 
-		$secret = load_device_secret($mac);	
+    $secret = load_device_secret($mac);
 
-    // Payload مشترک بین Firmware و PHP:
-    // MAC خام 6 بایت + Channel یک بایت + State یک بایت
     $payload = $macRaw . chr($channel) . chr($state);
 
-	if (!verify_device_hmac(
-		$secret,
-		$counter,
-		$payload,
-		$signature
-	)) {
-		fail(401, 'INVALID_HMAC');
-	}
-	
-	$updatedStateEntry = null;
+    if (!verify_device_hmac(
+        $secret,
+        $counter,
+        $payload,
+        $signature
+    )) {
+        fail(401, 'INVALID_HMAC');
+    }
 
-
+    $updatedStateEntry = null;
     $response = '';
     $counterAccepted = true;
-	$serverLastCounter = null; 
-	
-	$storageGate = storage_gate_acquire();
-	
-		$stateOk = json_update(
-			STATE_FILE,
-			function (array $all) use (
-				$mac,
-				$channel,
-				$state,
-				$counter,
-				&$response,
-				&$counterAccepted,
-				&$serverLastCounter,
-				&$updatedStateEntry
-			) {
-				$updated = apply_relay_push_state(
-					$all,
-					$mac,
-					$channel,
-					$state,
-					$counter,
-					$response,
-					$counterAccepted,
-					$serverLastCounter
-				);
-				
-				$updatedStateEntry = $updated[$mac] ?? null;
-				return $updated;
-			}
-		);
-		
-		storage_gate_release($storageGate);
+    $serverLastCounter = null;
+
+    $storageGate = storage_gate_acquire();
+
+    $stateOk = json_update(
+        STATE_FILE,
+        function (array $all) use (
+            $mac,
+            $channel,
+            $state,
+            $counter,
+            &$response,
+            &$counterAccepted,
+            &$serverLastCounter,
+            &$updatedStateEntry
+        ) {
+            $updated = apply_relay_push_state(
+                $all,
+                $mac,
+                $channel,
+                $state,
+                $counter,
+                $response,
+                $counterAccepted,
+                $serverLastCounter
+            );
+
+            $updatedStateEntry = $updated[$mac] ?? null;
+            return $updated;
+        }
+    );
+
+    storage_gate_release($storageGate);
 
     if (!$stateOk) {
         fail(500, 'STATE_STORAGE_ERROR');
     }
 
-		if (!$counterAccepted) {
+    if (!$counterAccepted) {
+        if ($serverLastCounter !== null) {
+            fail(
+                409,
+                'REPLAY_OR_STALE_COUNTER',
+                'LAST_COUNTER=' . $serverLastCounter
+            );
+        }
 
-			if ($serverLastCounter !== null) {
-				fail(
-					409,
-					'REPLAY_OR_STALE_COUNTER',
-					'LAST_COUNTER=' . $serverLastCounter
-				);
-			}
+        fail(409, 'REPLAY_OR_STALE_COUNTER');
+    }
 
-			fail(409, 'REPLAY_OR_STALE_COUNTER');
-		}
+    // SQLite sync only after accepted counter
+    if (is_array($updatedStateEntry)) {
+        sqlite_sync_device_state(
+            $mac,
+            $updatedStateEntry,
+            null,
+            'relay_push'
+        );
+    }
 
-		// همگام‌سازی فقط پس از پذیرش Counter
-		 if (is_array($updatedStateEntry)) {
-					sqlite_sync_device_state(
-						$mac,
-						$updatedStateEntry,
-						null,
-						'relay_push'
-					);
-				}
+    $cmdverText = implode(
+        ',',
+        array_fill(0, strlen($response), '0')
+    );
 
-				// Final signed response: COUNTER + RELAY + CMDVER
+    $responseBody = build_signed_device_response(
+        $counter,
+        $response,
+        $cmdverText,
+        $secret
+    );
 
-				$cmdverText = implode(
-					',',
-					array_fill(0, strlen($response), '0')
-				);
-
-				$responseBody = build_signed_device_response(
-					$counter,
-					$response,
-					$cmdverText,
-					$secret
-				);
-
-				respond(200, $responseBody);
-		}
-
-			fail(409, 'REPLAY_OR_STALE_COUNTER');
-		}
-
-		// Final signed response: COUNTER + RELAY + CMDVER
-
-		$cmdverText = implode(
-			',',
-			array_fill(0, strlen($response), '0')
-		);
-
-		$responseBody = build_signed_device_response(
-			$counter,
-			$response,
-			$cmdverText,
-			$secret
-		);
-
-		respond(200, $responseBody);
+    respond(200, $responseBody);
 }
 
 
