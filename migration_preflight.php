@@ -1310,14 +1310,62 @@ if ($method === 'POST') {
             );
         }
 
-    } catch (Throwable $e) {
+ } catch (Throwable $e) {
 
         error_log(
             '[MIGRATION] ' . $e->getMessage()
         );
 
-        $error = $e->getMessage();
-        http_response_code(500);
+        if (
+            ($action ?? '') === 'execute_migration' &&
+            $e->getMessage() === 'SOURCE_JSON_CHANGED_AFTER_PREVIEW'
+        ) {
+
+            unset($_SESSION['migration_preview']);
+
+            try {
+
+                // تهیه پیش‌نمایش تازه از اطلاعات فعلی
+                $freshPlan = migration_run_preflight(true, false);
+
+                $result = $freshPlan['report'];
+
+                if (!empty($freshPlan['ok'])) {
+
+                    $_SESSION['migration_preview'] = array(
+                        'token' => bin2hex(random_bytes(32)),
+                        'state_sha256' => $freshPlan['state_sha256'],
+                        'history_sha256' => $freshPlan['history_sha256'],
+                        'created_at' => time()
+                    );
+
+                    $previewReady = true;
+
+                } else {
+
+                    $error = 'FRESH_PREFLIGHT_FAILED';
+                }
+
+                http_response_code(200);
+
+            } catch (Throwable $refreshError) {
+
+                error_log(
+                    '[MIGRATION] FRESH_PREFLIGHT_ERROR: ' .
+                    $refreshError->getMessage()
+                );
+
+                $error = 'FRESH_PREFLIGHT_ERROR: ' .
+                    $refreshError->getMessage();
+
+                http_response_code(500);
+            }
+
+        } else {
+
+            $error = $e->getMessage();
+            http_response_code(500);
+        }
     }
 }
 ?>
