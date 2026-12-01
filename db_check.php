@@ -62,17 +62,19 @@ $deviceCount = (int)$pdo
     $foreignKeyStatus = count($foreignKeyErrors) === 0
         ? 'OK'
         : 'ERROR';	
-echo "SQLITE_STATUS=OK\n";
+	echo "SQLITE_STATUS=OK\n";
     echo "PDO_SQLITE=YES\n";
     echo "SQLITE_VERSION=" . $sqliteVersion . "\n";
     echo "JOURNAL_MODE=" . $journalMode . "\n";
     echo "SCHEMA_VERSION=" . $schemaVersion . "\n";
     echo "TABLES=" . implode(',', $tables) . "\n";
+
     echo "PROJECT_NAME=" .
-	echo "DEVICES_COUNT=" . $deviceCount . "\n";
+        ($hasProjectName ? 'YES' : 'NO') . "\n";
+
+    echo "DEVICES_COUNT=" . $deviceCount . "\n";
     echo "HISTORY_COUNT=" . $historyCount . "\n";
     echo "FOREIGN_KEY_CHECK=" . $foreignKeyStatus . "\n";
-        ($hasProjectName ? 'YES' : 'NO') . "\n";
 
     echo "DATABASE_FILE=" .
         (file_exists(DB_FILE) ? 'EXISTS' : 'MISSING') . "\n";
