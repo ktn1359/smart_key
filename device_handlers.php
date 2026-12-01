@@ -107,11 +107,13 @@ function handle_relay_push()
 
     
 
-    if (!$stateOk) {
+        if (!$stateOk) {
+        storage_gate_release($storageGate);
         fail(500, 'STATE_STORAGE_ERROR');
     }
 
     if (!$counterAccepted) {
+		        storage_gate_release($storageGate);
         if ($serverLastCounter !== null) {
             fail(
                 409,
