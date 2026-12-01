@@ -251,7 +251,7 @@ function sqlite_sync_device_state(
     $packet = null,
     $source = 'device'
 ) {
-    require_once DIR . '/database.php';
+    require_once __DIR__ . '/database.php';
 
     $pdo = app_db();
     $now = time();
