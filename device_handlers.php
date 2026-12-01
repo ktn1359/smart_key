@@ -86,7 +86,7 @@ function handle_relay_push()
             &$counterAccepted,
             &$serverLastCounter,
             &$updatedStateEntry,
-			$sqliteCommandState,            
+			$sqliteCommandState         
         ) {
             $updated = apply_relay_push_state(
                 $all,
@@ -124,7 +124,10 @@ function handle_relay_push()
     }
 
     // SQLite sync only after accepted counter
-    if (is_array($updatedStateEntry)) {
+    if (
+    is_array($updatedStateEntry) &&
+    is_array($sqliteCommandState)
+		) {
         sqlite_sync_device_state(
             $mac,
             $updatedStateEntry,
@@ -349,7 +352,7 @@ function handle_device_post()
             $ackVersions,
             $relayCount,
 			&$updatedStateEntry,
-			            $sqliteCommandState,
+			            $sqliteCommandState
         ) {
 
 			$updated = apply_device_post_state(
@@ -406,7 +409,10 @@ function handle_device_post()
 
 		// همگام‌سازی وضعیت دستگاه با SQLite
 		// مستقل از موفقیت یا شکست تاریخچه JSON
-		if (is_array($updatedStateEntry)) {
+		if (
+    is_array($updatedStateEntry) &&
+    is_array($sqliteCommandState)
+		) {
 			sqlite_sync_device_state(
 				$mac,
 				$updatedStateEntry,
