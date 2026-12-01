@@ -116,13 +116,30 @@ if (!isset($post['STATE']) ||
 		}
 
 		// همگام‌سازی فقط پس از پذیرش Counter
-		if (is_array($updatedStateEntry)) {
-			sqlite_sync_device_state(
-				$mac,
-				$updatedStateEntry,
-				null,
-				'relay_push'
-			);
+		 if (is_array($updatedStateEntry)) {
+					sqlite_sync_device_state(
+						$mac,
+						$updatedStateEntry,
+						null,
+						'relay_push'
+					);
+				}
+
+				// Final signed response: COUNTER + RELAY + CMDVER
+
+				$cmdverText = implode(
+					',',
+					array_fill(0, strlen($response), '0')
+				);
+
+				$responseBody = build_signed_device_response(
+					$counter,
+					$response,
+					$cmdverText,
+					$secret
+				);
+
+				respond(200, $responseBody);
 		}
 
 			fail(409, 'REPLAY_OR_STALE_COUNTER');
