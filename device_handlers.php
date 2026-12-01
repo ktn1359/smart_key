@@ -58,6 +58,9 @@ if (!isset($post['STATE']) ||
 	)) {
 		fail(401, 'INVALID_HMAC');
 	}
+	
+	$updatedStateEntry = null;
+
 
     $response = '';
     $counterAccepted = true;
@@ -74,9 +77,10 @@ if (!isset($post['STATE']) ||
 				$counter,
 				&$response,
 				&$counterAccepted,
-				&$serverLastCounter
+				&$serverLastCounter,
+				&$updatedStateEntry
 			) {
-				return apply_relay_push_state(
+				$updated = apply_relay_push_state(
 					$all,
 					$mac,
 					$channel,
@@ -86,6 +90,9 @@ if (!isset($post['STATE']) ||
 					$counterAccepted,
 					$serverLastCounter
 				);
+				
+				$updatedStateEntry = $updated[$mac] ?? null;
+				return $updated;
 			}
 		);
 		
@@ -102,6 +109,14 @@ if (!isset($post['STATE']) ||
 					409,
 					'REPLAY_OR_STALE_COUNTER',
 					'LAST_COUNTER=' . $serverLastCounter
+				);
+			}
+			if (is_array($updatedStateEntry)) {
+				sqlite_sync_device_state(
+					$mac,
+					$updatedStateEntry,
+					null,
+					'relay_push'
 				);
 			}
 
@@ -240,7 +255,7 @@ function handle_device_post()
 		$counter = $post['COUNTER'];
 		
     // بازسازی بسته باینری اصلی، دقیقاً با ترتیب Firmware
-	$payload =
+		$payload =
 		$macRaw .
 		$ipRaw .
 		$deviceRaw .
@@ -293,6 +308,7 @@ function handle_device_post()
 		? $p['ack_versions']
 		: array();
 
+	$updatedStateEntry = null;
 	$counterAccepted = true;
 	$serverLastCounter = null;
 	$storageGate = storage_gate_acquire();
@@ -311,10 +327,11 @@ function handle_device_post()
             &$serverLastCounter,
             &$commandVersions,
             $ackVersions,
-            $relayCount
+            $relayCount,
+			&$updatedStateEntry
         ) {
 
-			return apply_device_post_state(
+			$updated = apply_device_post_state(
 				$all,
 				$mac,
 				$reported,
@@ -328,6 +345,8 @@ function handle_device_post()
 				$ackVersions,
 				$relayCount
 			);
+			$updatedStateEntry = $updated[$mac] ?? null;
+			return $updated;
         }
     );
 	
