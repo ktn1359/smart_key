@@ -63,6 +63,18 @@ function handle_relay_push()
 
     $storageGate = storage_gate_acquire();
 
+	
+	    $sqliteCommandState = null;
+
+    try {
+        $sqliteCommandState = sqlite_get_device_commands($mac);
+    } catch (Throwable $e) {
+        error_log(
+            '[SQLITE COMMAND READ] MAC=' . $mac .
+            ' ERROR=' . $e->getMessage()
+        );
+    }
+
     $stateOk = json_update(
         STATE_FILE,
         function (array $all) use (
@@ -73,7 +85,8 @@ function handle_relay_push()
             &$response,
             &$counterAccepted,
             &$serverLastCounter,
-            &$updatedStateEntry
+            &$updatedStateEntry,
+			$sqliteCommandState,            
         ) {
             $updated = apply_relay_push_state(
                 $all,
@@ -83,7 +96,8 @@ function handle_relay_push()
                 $counter,
                 $response,
                 $counterAccepted,
-                $serverLastCounter
+                $serverLastCounter,
+				$sqliteCommandState                
             );
 
             $updatedStateEntry = $updated[$mac] ?? null;
@@ -91,7 +105,7 @@ function handle_relay_push()
         }
     );
 
-    storage_gate_release($storageGate);
+    
 
     if (!$stateOk) {
         fail(500, 'STATE_STORAGE_ERROR');
@@ -118,8 +132,10 @@ function handle_relay_push()
             'relay_push'
         );
     }
-
-    $cmdverText = implode(
+	
+		storage_gate_release($storageGate);
+    
+	$cmdverText = implode(
         ',',
         array_fill(0, strlen($response), '0')
     );
@@ -306,6 +322,16 @@ function handle_device_post()
 	$counterAccepted = true;
 	$serverLastCounter = null;
 	$storageGate = storage_gate_acquire();
+	    $sqliteCommandState = null;
+
+    try {
+        $sqliteCommandState = sqlite_get_device_commands($mac);
+    } catch (Throwable $e) {
+        error_log(
+            '[SQLITE COMMAND READ] MAC=' . $mac .
+            ' ERROR=' . $e->getMessage()
+        );
+    }
 	
 	
 	$stateOk = json_update(
@@ -322,7 +348,8 @@ function handle_device_post()
             &$commandVersions,
             $ackVersions,
             $relayCount,
-			&$updatedStateEntry
+			&$updatedStateEntry,
+			            $sqliteCommandState,
         ) {
 
 			$updated = apply_device_post_state(
@@ -337,7 +364,8 @@ function handle_device_post()
 				$serverLastCounter,
 				$commandVersions,
 				$ackVersions,
-				$relayCount
+				$relayCount,
+				                $sqliteCommandState
 			);
 			$updatedStateEntry = $updated[$mac] ?? null;
 			return $updated;

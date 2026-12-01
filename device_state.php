@@ -13,11 +13,20 @@ function apply_relay_push_state(
     $counter,
     &$response,
     &$counterAccepted,
-    &$serverLastCounter
+    &$serverLastCounter,
+	    $sqliteCommandState = null
 ) {
     $entry = (isset($all[$mac]) && is_array($all[$mac]))
         ? $all[$mac]
         : array();
+
+    if (is_array($sqliteCommandState)) {
+        $entry['desired'] = $sqliteCommandState['desired'];
+        $entry['relay_next_version'] =
+            $sqliteCommandState['relay_next_version'];
+        $entry['relay_commands'] =
+            $sqliteCommandState['relay_commands'];
+    }
 
     // بررسی Counter تکراری یا قدیمی
     if (isset($entry['last_counter'])) {
@@ -93,11 +102,20 @@ function apply_device_post_state(
     &$serverLastCounter,
     &$commandVersions,
     $ackVersions,
-    $relayCount
+    $relayCount,
+	    $sqliteCommandState = null
 ) {
     $entry = (isset($all[$mac]) && is_array($all[$mac]))
         ? $all[$mac]
         : array();
+
+    if (is_array($sqliteCommandState)) {
+        $entry['desired'] = $sqliteCommandState['desired'];
+        $entry['relay_next_version'] =
+            $sqliteCommandState['relay_next_version'];
+        $entry['relay_commands'] =
+            $sqliteCommandState['relay_commands'];
+    }
 
     // جلوگیری از Counter تکراری یا قدیمی
     if (isset($entry['last_counter'])) {
