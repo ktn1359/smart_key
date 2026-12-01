@@ -467,8 +467,7 @@ $values['device_info_2'] = $packet['device_info_2'] ?? null;
                 'timers' => json_decode(
                     $values['timers_json'], true
                 ),
-                'device_info' => $values['device_info'],
-                'device_info_2' => $values['device_info_2'],
+                'device_info' => $values['device_info'], 
                 'device_type' => $values['device_type'],
                 'relay_cap' => $values['relay_cap'],
                 'touch_cap' => $values['touch_cap'],
@@ -486,8 +485,7 @@ $values['device_info_2'] = $packet['device_info_2'] ?? null;
                 'relays' => json_decode($old['relays_json'], true),
                 'touches' => json_decode($old['touches_json'], true),
                 'timers' => json_decode($old['timers_json'], true),
-                'device_info' => $old['device_info'],
-                'device_info_2' => $old['device_info_2'],
+                'device_info' => $old['device_info'], 
                 'device_type' => $old['device_type'],
                 'relay_cap' => $old['relay_cap'],
                 'touch_cap' => $old['touch_cap'],
