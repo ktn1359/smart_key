@@ -4,6 +4,8 @@ require_once __DIR__ . '/admin_auth.php';
 
 require_once __DIR__ . '/json_storage.php';
 
+require_once __DIR__ . '/database.php';
+
 admin_require_login();
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -317,12 +319,18 @@ if ($action === 'clear') {
         http_response_code(400);
         exit('ERROR;CODE=BAD_MAC');
     }
+	
+	$sqliteCommandState = null;
 
     $deviceAge = -1;
 
     $ok = admin_json_update(
         ADMIN_STATE_FILE,
-        function (array $all) use ($mac, &$deviceAge) {
+        function (array $all) use (
+    $mac,
+    &$deviceAge,
+    &$sqliteCommandState
+		) {
 
             if (
                 !isset($all[$mac]) ||
@@ -350,6 +358,8 @@ if ($action === 'clear') {
             $all[$mac]['desired'] = null;
 
             admin_clear_commands($all[$mac]);
+			
+			$sqliteCommandState = $all[$mac];
 
             return $all;
         }
@@ -364,7 +374,21 @@ if ($action === 'clear') {
         http_response_code(409);
         exit('ERROR;CODE=DEVICE_STALE');
     }
-
+	if (is_array($sqliteCommandState)) {
+		try {
+			sqlite_save_device_commands(
+				$mac,
+				null,
+				$sqliteCommandState['relay_next_version'] ?? array(),
+				$sqliteCommandState['relay_commands'] ?? array()
+			);
+		} catch (Throwable $e) {
+			error_log(
+				'[SQLITE ADMIN CLEAR] MAC=' .
+				$mac . ' ERROR=' . $e->getMessage()
+			);
+		}
+	}
     header('Location: view.php');
     exit;
 }
@@ -388,6 +412,8 @@ if ($action === 'set') {
         http_response_code(400);
         exit('ERROR;CODE=BAD_STATE');
     }
+	
+	$sqliteCommandState = null;
 
     $deviceAge = -1;
     $stateLengthError = false;
@@ -400,7 +426,8 @@ if ($action === 'set') {
             $set,
             &$deviceAge,
             &$stateLengthError,
-            &$versionError
+            &$versionError,
+            &$sqliteCommandState
         ) {
 
             $entry = (
@@ -442,6 +469,8 @@ if ($action === 'set') {
             $entry['desired'] = $set;
 
             $all[$mac] = $entry;
+			
+			$sqliteCommandState = $entry;
 
             return $all;
         }
@@ -466,6 +495,22 @@ if ($action === 'set') {
         http_response_code(409);
         exit('ERROR;CODE=RELAY_VERSION_EXHAUSTED');
     }
+	
+	if (is_array($sqliteCommandState)) {
+    try {
+        sqlite_save_device_commands(
+            $mac,
+            $sqliteCommandState['desired'] ?? null,
+            $sqliteCommandState['relay_next_version'] ?? array(),
+            $sqliteCommandState['relay_commands'] ?? array()
+        );
+			} catch (Throwable $e) {
+				error_log(
+					'[SQLITE ADMIN SET] MAC=' .
+					$mac . ' ERROR=' . $e->getMessage()
+				);
+			}
+		}
 
     header('Location: view.php');
     exit;
