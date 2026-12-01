@@ -193,6 +193,8 @@ require_once __DIR__ . '/security_hmac.php';
 
 require_once __DIR__ . '/response_builder.php';
 
+require_once __DIR__ . '/database.php';
+
 require_once __DIR__ . '/device_state.php';
 
 require_once __DIR__ . '/device_handlers.php';
