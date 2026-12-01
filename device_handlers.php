@@ -111,14 +111,19 @@ if (!isset($post['STATE']) ||
 					'LAST_COUNTER=' . $serverLastCounter
 				);
 			}
-			if (is_array($updatedStateEntry)) {
-				sqlite_sync_device_state(
-					$mac,
-					$updatedStateEntry,
-					null,
-					'relay_push'
-				);
-			}
+
+			fail(409, 'REPLAY_OR_STALE_COUNTER');
+		}
+
+		// همگام‌سازی فقط پس از پذیرش Counter
+		if (is_array($updatedStateEntry)) {
+			sqlite_sync_device_state(
+				$mac,
+				$updatedStateEntry,
+				null,
+				'relay_push'
+			);
+		}
 
 			fail(409, 'REPLAY_OR_STALE_COUNTER');
 		}
@@ -381,11 +386,23 @@ function handle_device_post()
 			}		
 		);		
 	
-	storage_gate_release($storageGate);
 
-    if (!$historyOk) {
-        header('X-Storage-Error: history');
-    }
+		// همگام‌سازی وضعیت دستگاه با SQLite
+		// مستقل از موفقیت یا شکست تاریخچه JSON
+		if (is_array($updatedStateEntry)) {
+			sqlite_sync_device_state(
+				$mac,
+				$updatedStateEntry,
+				$record,
+				'device'
+			);
+		}
+
+		storage_gate_release($storageGate);
+
+		if (!$historyOk) {
+			header('X-Storage-Error: history');
+		}
 
     header('X-Packet-Length: ' . strlen($rawSigned));
     header('X-Timer-Count: ' . $p['timer_count']);
