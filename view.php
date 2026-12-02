@@ -1,5 +1,7 @@
 <?php
 require_once __DIR__ . '/admin_auth.php';
+require_once __DIR__ . '/database.php';
+
 admin_require_login();
 
 // view.php - Dashboard to view received packets
@@ -8,17 +10,32 @@ date_default_timezone_set('Asia/Tehran');
 $storageFile = __DIR__ . '/packets_history.json';
 $history = [];
 
-$stateFile = __DIR__ . '/devices_state.json';
 $deviceStates = [];
+$deviceDbError = false;
 
-if (file_exists($stateFile)) {
-    $stateData = @file_get_contents($stateFile);
+try {
+    $stmt = app_db()->query("
+        SELECT
+            mac,
+            ip,
+            reported,
+            desired,
+            last_seen
+        FROM devices
+        ORDER BY mac ASC
+    ");
 
-    if (!empty($stateData)) {
-        $deviceStates = json_decode($stateData, true) ?: [];
+    while ($device = $stmt->fetch(PDO::FETCH_ASSOC)) {
+        $deviceStates[$device['mac']] = $device;
     }
-}
 
+} catch (Throwable $e) {
+    $deviceDbError = true;
+
+    error_log(
+        '[DASHBOARD SQLITE READ] ' . $e->getMessage()
+    );
+}
 if (file_exists($storageFile)) {
     $data = @file_get_contents($storageFile);
     if (!empty($data)) {
