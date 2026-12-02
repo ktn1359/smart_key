@@ -126,9 +126,12 @@ function handle_relay_push()
     }
 
     // SQLite sync only after accepted counter
-    if (
-    is_array($updatedStateEntry) &&
-    is_array($sqliteCommandState)
+		if (
+			is_array($updatedStateEntry) &&
+			(
+				$sqliteCommandState === false ||
+				is_array($sqliteCommandState)
+			)
 		) {
         sqlite_sync_device_state(
             $mac,
@@ -412,8 +415,11 @@ function handle_device_post()
 		// همگام‌سازی وضعیت دستگاه با SQLite
 		// مستقل از موفقیت یا شکست تاریخچه JSON
 		if (
-    is_array($updatedStateEntry) &&
-    is_array($sqliteCommandState)
+			is_array($updatedStateEntry) &&
+			(
+				$sqliteCommandState === false ||
+				is_array($sqliteCommandState)
+			)
 		) {
 			sqlite_sync_device_state(
 				$mac,

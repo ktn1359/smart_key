@@ -207,9 +207,9 @@ function sqlite_get_device_commands($mac)
     $stmt->execute(array(':mac' => $mac));
     $row = $stmt->fetch();
 
-    if (!$row) {
-        throw new RuntimeException('DEVICE_NOT_FOUND');
-    }
+		if (!$row) {
+			return false;
+		}
 
     $next = json_decode(
         $row['relay_next_version_json'],
