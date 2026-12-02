@@ -7,8 +7,8 @@ admin_require_login();
 // view.php - Dashboard to view received packets
 date_default_timezone_set('Asia/Tehran');
 
-$storageFile = __DIR__ . '/packets_history.json';
 $history = [];
+$historyDbError = false;
 
 $deviceStates = [];
 $deviceDbError = false;
@@ -36,11 +36,32 @@ try {
         '[DASHBOARD SQLITE READ] ' . $e->getMessage()
     );
 }
-if (file_exists($storageFile)) {
-    $data = @file_get_contents($storageFile);
-    if (!empty($data)) {
-        $history = json_decode($data, true) ?: [];
-    }
+try {
+    $stmt = app_db()->query("
+        SELECT
+            h.id,
+            h.mac,
+            h.event_time,
+            h.event_type,
+            h.source,
+            h.changed_fields_json,
+            h.old_values_json,
+            h.new_values_json,
+            d.ip AS current_ip
+        FROM device_history h
+        LEFT JOIN devices d ON d.mac = h.mac
+        ORDER BY h.id DESC
+        LIMIT 100
+    ");
+
+    $history = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+} catch (Throwable $e) {
+    $historyDbError = true;
+
+    error_log(
+        '[DASHBOARD HISTORY READ] ' . $e->getMessage()
+    );
 }
 
 // تبدیل آرایه وضعیت کانال‌ها به بایت‌های HEX
@@ -113,7 +134,7 @@ if (isset($_POST['clear_history'])) {
 
 <div class="container">
     <div class="header">
-        <h2>سیستم مانیتورینگ بسته‌های KP-4000 (تعداد کل: <?= count($history) ?>)</h2>
+        <h2>سیستم مانیتورینگ تغییرات دستگاه‌ها(آخرین <?= count($history) ?> رخداد)</h2>
         <div>
             <a href="view.php" class="btn btn-reload">بروزرسانی 🔄</a>
 				 <form method="POST"
@@ -127,9 +148,7 @@ if (isset($_POST['clear_history'])) {
 						   name="csrf_token"
 						   value="<?= htmlspecialchars(admin_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
 
-					<button type="submit" class="btn btn-clear">
-						پاک کردن لاگ
-					</button>
+ 
 				</form>
 				<form method="POST" action="logout.php" style="display:inline;">
 
@@ -247,126 +266,226 @@ if (isset($_POST['clear_history'])) {
 		</div>
 
 	<?php endforeach; ?>
-    <?php if (empty($history)): ?>
-			<div class="card empty">هنوز بسته‌ای دریافت نشده است.</div>
-						<?php else: ?>
-							<?php foreach ($history as $idx => $row): ?>
-							<?php
-						$relayCount = isset($row['relay_count'])
-							? (int)$row['relay_count']
-							: (isset($row['relays']) && is_array($row['relays'])
-								? count($row['relays'])
-								: 8);
 
-						$touchCount = isset($row['touch_count'])
-							? (int)$row['touch_count']
-							: (isset($row['touches']) && is_array($row['touches'])
-								? count($row['touches'])
-								: 8);
+<?php if ($historyDbError): ?>
 
-						$relayRawHex = isset($row['relay_raw_hex'])
-							? $row['relay_raw_hex']
-							: bits_to_hex($row['relays'] ?? []);
+    <div class="card empty">
+        خطا در خواندن تاریخچه SQLite
+    </div>
 
-						$touchRawHex = isset($row['touch_raw_hex'])
-							? $row['touch_raw_hex']
-							: bits_to_hex($row['touches'] ?? []);
-					?>
-            <div class="card">
-                <div class="card-top">
-                    <div>
-                        <span class="badge"><?= htmlspecialchars($row['mac']) ?></span>
-                        <span class="badge badge-ip"><?= htmlspecialchars($row['ip']) ?></span>
-                    </div>
-                    <div>
-                        <span class="badge badge-time">زمان دریافت: <?= $row['received_at'] ?></span>
-                    </div>
+<?php elseif (empty($history)): ?>
+
+    <div class="card empty">
+        هنوز تغییر معناداری ثبت نشده است.
+    </div>
+
+<?php else: ?>
+
+    <?php foreach ($history as $row): ?>
+
+        <?php
+        $changedFields = json_decode(
+            $row['changed_fields_json'] ?? '[]',
+            true
+        );
+
+        $oldValues = json_decode(
+            $row['old_values_json'] ?? '{}',
+            true
+        );
+
+        $newValues = json_decode(
+            $row['new_values_json'] ?? '{}',
+            true
+        );
+
+        if (!is_array($changedFields)) {
+            $changedFields = [];
+        }
+
+        if (!is_array($oldValues)) {
+            $oldValues = [];
+        }
+
+        if (!is_array($newValues)) {
+            $newValues = [];
+        }
+
+        $fieldLabels = [
+            'ip' => 'آدرس IP',
+            'relays' => 'وضعیت رله‌ها',
+            'touches' => 'وضعیت تاچ‌ها',
+            'timers' => 'تایمرها',
+            'device_info' => 'اطلاعات دستگاه',
+            'device_type' => 'نوع دستگاه',
+            'relay_cap' => 'ظرفیت رله',
+            'touch_cap' => 'ظرفیت تاچ',
+            'relay_count' => 'تعداد رله',
+            'touch_count' => 'تعداد تاچ',
+            'timer_count' => 'تعداد تایمر',
+            'has_ackver' => 'وضعیت ACK',
+            'ack_versions' => 'نسخه فرمان‌ها'
+        ];
+        ?>
+
+        <div class="card">
+
+            <div class="card-top">
+
+                <div>
+                    <span class="badge">
+                        <?= htmlspecialchars($row['mac']) ?>
+                    </span>
+
+                    <span class="badge badge-ip">
+                        <?= htmlspecialchars($row['current_ip'] ?? '-') ?>
+                    </span>
                 </div>
 
+                <span class="badge badge-time">
+                    زمان رخداد:
+                    <?= date('Y-m-d H:i:s', (int)$row['event_time']) ?>
+                </span>
 
-
-			<!-- وضعیت رله‌ها -->
-			<div class="io-box">
-				<h4>
-					وضعیت رله‌ها
-					(بایت وضعیت: 0x<?= htmlspecialchars($relayRawHex) ?>)
-				</h4>
-
-				<div class="bits-grid">
-					<?php for ($r = 0; $r < $relayCount; $r++):
-						$isOn = !empty($row['relays'][$r]);
-					?>
-						<div class="bit <?= $isOn ? 'bit-on' : 'bit-off' ?>">
-							R<?= $r + 1 ?><br>
-							<?= $isOn ? 'ON' : 'OFF' ?>
-						</div>
-					<?php endfor; ?>
-				</div>
-			</div>
-
-			<!-- وضعیت تاچ‌ها -->
-			<div class="io-box">
-				<h4>
-					وضعیت تاچ‌ها
-					(بایت وضعیت: 0x<?= htmlspecialchars($touchRawHex) ?>)
-				</h4>
-
-				<div class="bits-grid">
-					<?php for ($t = 0; $t < $touchCount; $t++):
-						$isTouch = !empty($row['touches'][$t]);
-					?>
-						<div class="bit <?= $isTouch ? 'bit-on' : 'bit-off' ?>">
-							T<?= $t + 1 ?><br>
-							<?= $isTouch ? '1' : '0' ?>
-						</div>
-					<?php endfor; ?>
-				</div>
-			</div>
-
-                <!-- جدول تایمرها -->
-                <?php if (!empty($row['timers'])): ?>
-                    <details>
-                        <summary style="cursor: pointer; font-size: 13px; font-weight: bold; color: #0284c7; margin-bottom: 8px;">
-                            مشاهده جزئیات <?= count($row['timers']) ?> تایمر ارسال شده
-                        </summary>
-                        <table>
-                            <thead>
-                                <tr>
-                                    <th>رله</th>
-                                    <th>شناسه تایمر</th>
-                                    <th>نوع (Type)</th>
-                                    <th>وضعیت (Status)</th>
-                                    <th>ماسک هفته</th>
-                                    <th>ساعت شروع</th>
-                                    <th>روشن (ثانیه)</th>
-                                    <th>خاموش (ثانیه)</th>
-                                    <th>تکرار</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <?php foreach ($row['timers'] as $tm): ?>
-                                    <tr>
-                                        <td>رله <?= $tm['relay_id'] ?></td>
-                                        <td>تایمر <?= $tm['timer_id'] ?></td>
-                                        <td><?= $tm['type'] ?></td>
-                                        <td><?= $tm['status'] ?></td>
-                                        <td>0x<?= sprintf('%02X', $tm['week_mask']) ?></td>
-                                        <td><?= sprintf('%02d:%02d', $tm['start_hour'], $tm['start_minute']) ?></td>
-                                        <td><?= number_format($tm['time_on']) ?></td>
-                                        <td><?= number_format($tm['time_off']) ?></td>
-                                        <td><?= $tm['count'] == 255 ? 'نامحدود' : $tm['count'] ?></td>
-                                    </tr>
-                                <?php endforeach; ?>
-                            </tbody>
-                        </table>
-                    </details>
-                <?php endif; ?>
-
-                <div class="hex-code">RAW HEX: <?= chunk_split($row['raw_hex'], 2, ' ') ?></div>
             </div>
-        <?php endforeach; ?>
-    <?php endif; ?>
-</div>
 
-</body>
-</html>
+            <div style="margin-bottom:12px; font-size:12px;">
+                نوع رخداد:
+                <?= htmlspecialchars($row['event_type']) ?>
+
+                &nbsp; | &nbsp;
+
+                منبع:
+                <?= htmlspecialchars($row['source']) ?>
+            </div>
+
+            <table>
+
+                <thead>
+                    <tr>
+                        <th>فیلد تغییرکرده</th>
+                        <th>مقدار قبلی</th>
+                        <th>مقدار جدید</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+
+                <?php foreach ($changedFields as $field): ?>
+
+                    <?php
+                    $oldValue = $oldValues[$field] ?? null;
+                    $newValue = $newValues[$field] ?? null;
+
+                    $fieldLabel = $fieldLabels[$field] ?? $field;
+                    ?>
+
+                    <?php if (
+                        in_array($field, ['relays', 'touches'], true) &&
+                        is_array($newValue)
+                    ): ?>
+
+                        <?php
+                        $oldBits = is_array($oldValue)
+                            ? $oldValue
+                            : [];
+
+                        $newBits = $newValue;
+
+                        $count = max(
+                            count($oldBits),
+                            count($newBits)
+                        );
+
+                        $prefix = $field === 'relays' ? 'R' : 'T';
+                        ?>
+
+                        <tr>
+                            <td colspan="3">
+                                **<?= htmlspecialchars($fieldLabel) ?>**
+                                <div class="bits-grid" style="margin-top:8px; flex-wrap:wrap;">
+
+                                    <?php for ($i = 0; $i < $count; $i++): ?>
+
+                                        <?php
+                                        $oldBit = array_key_exists($i, $oldBits)
+                                            ? (int)$oldBits[$i]
+                                            : null;
+
+                                        $newBit = array_key_exists($i, $newBits)
+                                            ? (int)$newBits[$i]
+                                            : null;
+
+                                        $oldText = $oldBit === null
+                                            ? '-'
+                                            : ($oldBit ? 'روشن' : 'خاموش');
+
+                                        $newText = $newBit === null
+                                            ? '-'
+                                            : ($newBit ? 'روشن' : 'خاموش');
+                                        ?>
+
+                                        <span class="bit <?= $newBit ? 'bit-on' : 'bit-off' ?>"
+                                              style="min-width:85px; margin:3px;">
+
+                                            <?= $prefix . ($i + 1) ?>
+
+                                            <br>
+
+                                            <?= $oldText ?>
+                                            ←
+                                            <?= $newText ?>
+
+                                        </span>
+
+                                    <?php endfor; ?>
+
+                                </div>
+                            </td>
+                        </tr>
+
+                    <?php else: ?>
+
+                        <?php
+                        $oldText = json_encode(
+                            $oldValue,
+                            JSON_UNESCAPED_UNICODE |
+                            JSON_UNESCAPED_SLASHES
+                        );
+
+                        $newText = json_encode(
+                            $newValue,
+                            JSON_UNESCAPED_UNICODE |
+                            JSON_UNESCAPED_SLASHES
+                        );
+                        ?>
+
+                        <tr>
+
+                            <td>
+                                <?= htmlspecialchars($fieldLabel) ?>
+                            </td>
+
+                            <td dir="ltr">
+                                <?= htmlspecialchars($oldText ?: '-') ?>
+                            </td>
+
+                            <td dir="ltr">
+                                <?= htmlspecialchars($newText ?: '-') ?>
+                            </td>
+
+                        </tr>
+
+                    <?php endif; ?>
+
+                <?php endforeach; ?>
+
+                </tbody>
+
+            </table>
+
+        </div>
+
+    <?php endforeach; ?>
+
+<?php endif; ?>
