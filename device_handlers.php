@@ -402,15 +402,7 @@ function handle_device_post()
 				fail(409, 'REPLAY_OR_STALE_COUNTER');
 			}
 
-				// ذخیره تاریخچه فقط پس از پذیرش Counter
-			$historyOk = json_update(	
-			HISTORY_FILE,				
-			function (array $h) use ($record) {
-			array_unshift($h, $record);						
-			return array_slice($h, 0, MAX_HISTORY);
-			}		
-		);		
-	
+ 
 
 		// همگام‌سازی وضعیت دستگاه با SQLite
 		// مستقل از موفقیت یا شکست تاریخچه JSON
@@ -431,9 +423,7 @@ function handle_device_post()
 
 		storage_gate_release($storageGate);
 
-		if (!$historyOk) {
-			header('X-Storage-Error: history');
-		}
+ 
 
     header('X-Packet-Length: ' . strlen($rawSigned));
     header('X-Timer-Count: ' . $p['timer_count']);

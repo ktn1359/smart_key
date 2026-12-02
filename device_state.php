@@ -558,7 +558,7 @@ $values['device_info_2'] = $packet['device_info_2'] ?? null;
                         ? $oldChanged['ip'] : null,
                     isset($newChanged['ip'])
                         ? $newChanged['ip'] : null,
-                    is_array($packet) ? $encode($packet) : null,
+                    null,
                     $values['remote_addr']
                 ));
             }
