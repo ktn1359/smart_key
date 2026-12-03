@@ -426,17 +426,23 @@ function sqlite_admin_update_device_commands($mac, $action, $desired = null)
 
             $newDesired = $desired;
 
-        } else {
 
-            foreach ($commands as $ch => $command) {
-                if (is_array($command)) {
-                    $commands[$ch]['pending'] = false;
-                    $commands[$ch]['cleared_at'] = $now;
-                }
-            }
+			} else {
 
-            $newDesired = null;
-        }
+				foreach ($commands as $ch => $command) {
+
+					if (
+						is_array($command) &&
+						!empty($command['pending'])
+					) {
+						$commands[$ch]['pending'] = false;
+						$commands[$ch]['cleared_at'] = $now;
+					}
+				}
+
+				$newDesired = null;
+			}
+
 
         $nextJson = json_encode($next);
         $commandsJson = json_encode($commands);
