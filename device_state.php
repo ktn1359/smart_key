@@ -280,7 +280,8 @@ function sqlite_sync_device_state(
     $mac,
     array $entry,
     $packet = null,
-    $source = 'device'
+    $source = 'device',
+    $manageTransaction = true
 ) {
     require_once __DIR__ . '/database.php';
 
@@ -298,7 +299,9 @@ function sqlite_sync_device_state(
     };
 
     try {
-        $pdo->beginTransaction();
+        if ($manageTransaction) {
+			$pdo->beginTransaction();
+			}
 
         $stmt = $pdo->prepare(
             'SELECT * FROM devices WHERE mac = ?'
@@ -577,13 +580,16 @@ $values['device_info_2'] = $packet['device_info_2'] ?? null;
             }
         }
 
-        $pdo->commit();
-        return true;
+			if ($manageTransaction) {
+				$pdo->commit();
+			}
+
+			return true;
 
     } catch (Throwable $e) {
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
+		if ($manageTransaction && $pdo->inTransaction()) {
+			$pdo->rollBack();
+		}
 
         error_log(
             '[SQLITE DEVICE SYNC] MAC=' . $mac .
