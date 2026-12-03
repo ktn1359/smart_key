@@ -314,7 +314,7 @@ function handle_device_post()
         'relay_string'  => $reported
     ), $p);
 
-		$record['counter'] = $counter;
+		$record['counter'] = $counter; 
 
     // به‌روزرسانی اتمیک وضعیت دستگاه و پذیرش Counter
     $mac = $p['mac'];
@@ -326,45 +326,62 @@ function handle_device_post()
 		? $p['ack_versions']
 		: array();
 
+	$updatedStateEntry = null;
+	$counterAccepted = true;
+	$serverLastCounter = null;
+	$storageGate = storage_gate_acquire();
+	    $sqliteCommandState = null;
 
-    $storageGate = storage_gate_acquire();
-
-    $result = sqlite_process_device_post(
-        $mac,
-        $reported,
-        $ip,
-        $counter,
-        $deviceInfo2,
-        $ackVersions,
-        $relayCount,
-        $record
-    );
-
-    if ($result['status'] !== 'OK') {
-
-        storage_gate_release($storageGate);
-
-        if ($result['status'] === 'REPLAY_OR_STALE_COUNTER') {
-
-            if ($result['last_counter'] !== null) {
-                fail(
-                    409,
-                    'REPLAY_OR_STALE_COUNTER',
-                    'LAST_COUNTER=' . $result['last_counter']
-                );
-            }
-
-            fail(409, 'REPLAY_OR_STALE_COUNTER');
-        }
-
-        fail(500, 'SQLITE_DEVICE_POST_ERROR');
+    try {
+        $sqliteCommandState = sqlite_get_device_commands($mac);
+    } catch (Throwable $e) {
+        error_log(
+            '[SQLITE COMMAND READ] MAC=' . $mac .
+            ' ERROR=' . $e->getMessage()
+        );
     }
+	
+	
+	$stateOk = json_update(
+        STATE_FILE,
+        function (array $all) use (
+            $mac,
+            $reported,
+            $ip,
+            $counter,
+            $deviceInfo2,
+            &$response,
+            &$counterAccepted,
+            &$serverLastCounter,
+            &$commandVersions,
+            $ackVersions,
+            $relayCount,
+			&$updatedStateEntry,
+			            $sqliteCommandState
+        ) {
 
-    $response = $result['response'];
-    $commandVersions = $result['command_versions'];
-
-    storage_gate_release($storageGate);
-
+			$updated = apply_device_post_state(
+				$all,
+				$mac,
+				$reported,
+				$ip,
+				$counter,
+				$deviceInfo2,
+				$response,
+				$counterAccepted,
+				$serverLastCounter,
+				$commandVersions,
+				$ackVersions,
+				$relayCount,
+				                $sqliteCommandState
+			);
+			$updatedStateEntry = $updated[$mac] ?? null;
+			return $updated;
+        }
+    );
+	
+		if (!$stateOk) {
+		storage_gate_release($storageGate);
 		fail(500, 'STATE_STORAGE_ERROR');
 			}
 
