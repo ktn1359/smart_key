@@ -326,105 +326,43 @@ function handle_device_post()
 		? $p['ack_versions']
 		: array();
 
-	$updatedStateEntry = null;
-	$counterAccepted = true;
-	$serverLastCounter = null;
-	$storageGate = storage_gate_acquire();
-	    $sqliteCommandState = null;
+	    $storageGate = storage_gate_acquire();
 
-    try {
-        $sqliteCommandState = sqlite_get_device_commands($mac);
-    } catch (Throwable $e) {
-        error_log(
-            '[SQLITE COMMAND READ] MAC=' . $mac .
-            ' ERROR=' . $e->getMessage()
-        );
-    }
-	
-	
-	$stateOk = json_update(
-        STATE_FILE,
-        function (array $all) use (
-            $mac,
-            $reported,
-            $ip,
-            $counter,
-            $deviceInfo2,
-            &$response,
-            &$counterAccepted,
-            &$serverLastCounter,
-            &$commandVersions,
-            $ackVersions,
-            $relayCount,
-			&$updatedStateEntry,
-			            $sqliteCommandState
-        ) {
-
-			$updated = apply_device_post_state(
-				$all,
-				$mac,
-				$reported,
-				$ip,
-				$counter,
-				$deviceInfo2,
-				$response,
-				$counterAccepted,
-				$serverLastCounter,
-				$commandVersions,
-				$ackVersions,
-				$relayCount,
-				                $sqliteCommandState
-			);
-			$updatedStateEntry = $updated[$mac] ?? null;
-			return $updated;
-        }
+    $result = sqlite_process_device_post(
+        $mac,
+        $reported,
+        $ip,
+        $counter,
+        $deviceInfo2,
+        $ackVersions,
+        $relayCount,
+        $record
     );
+
+    storage_gate_release($storageGate);
+
+    if ($result['status'] === 'REPLAY_OR_STALE_COUNTER') {
+        $lastCounter = $result['last_counter'];
+
+        if ($lastCounter !== null) {
+            fail(
+                409,
+                'REPLAY_OR_STALE_COUNTER',
+                'LAST_COUNTER=' . $lastCounter
+            );
+        }
+
+        fail(409, 'REPLAY_OR_STALE_COUNTER');
+    }
+
+    if ($result['status'] !== 'OK') {
+        fail(500, 'SQLITE_DEVICE_POST_ERROR');
+    }
+
+    $response = $result['response'];
+    $commandVersions = $result['command_versions'];
 	
-		if (!$stateOk) {
-		storage_gate_release($storageGate);
-		fail(500, 'STATE_STORAGE_ERROR');
-			}
-
- 
-
-			if (!$counterAccepted) {
-
-				storage_gate_release($storageGate);
-
-				if ($serverLastCounter !== null) {
-					fail(
-						409,
-						'REPLAY_OR_STALE_COUNTER',
-						'LAST_COUNTER=' . $serverLastCounter
-					);
-				}
-
-				fail(409, 'REPLAY_OR_STALE_COUNTER');
-			}
-
- 
-
-		// همگام‌سازی وضعیت دستگاه با SQLite
-		// مستقل از موفقیت یا شکست تاریخچه JSON
-		if (
-			is_array($updatedStateEntry) &&
-			(
-				$sqliteCommandState === false ||
-				is_array($sqliteCommandState)
-			)
-		) {
-			sqlite_sync_device_state(
-				$mac,
-				$updatedStateEntry,
-				$record,
-				'device'
-			);
-		}
-
-		storage_gate_release($storageGate);
-
- 
-
+	
     header('X-Packet-Length: ' . strlen($rawSigned));
     header('X-Timer-Count: ' . $p['timer_count']);
 
