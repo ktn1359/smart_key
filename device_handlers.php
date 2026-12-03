@@ -56,92 +56,46 @@ function handle_relay_push()
         fail(401, 'INVALID_HMAC');
     }
 
-    $updatedStateEntry = null;
-    $response = '';
-    $counterAccepted = true;
-    $serverLastCounter = null;
-
+    
     $storageGate = storage_gate_acquire();
 
-	
-	    $sqliteCommandState = null;
-
-    try {
-        $sqliteCommandState = sqlite_get_device_commands($mac);
-    } catch (Throwable $e) {
-        error_log(
-            '[SQLITE COMMAND READ] MAC=' . $mac .
-            ' ERROR=' . $e->getMessage()
-        );
-    }
-
-    $stateOk = json_update(
-        STATE_FILE,
-        function (array $all) use (
-            $mac,
-            $channel,
-            $state,
-            $counter,
-            &$response,
-            &$counterAccepted,
-            &$serverLastCounter,
-            &$updatedStateEntry,
-			$sqliteCommandState         
-        ) {
-            $updated = apply_relay_push_state(
-                $all,
-                $mac,
-                $channel,
-                $state,
-                $counter,
-                $response,
-                $counterAccepted,
-                $serverLastCounter,
-				$sqliteCommandState                
-            );
-
-            $updatedStateEntry = $updated[$mac] ?? null;
-            return $updated;
-        }
+    $result = sqlite_process_relay_push(
+        $mac,
+        $channel,
+        $state,
+        $counter
     );
 
-    
+    storage_gate_release($storageGate);
 
-        if (!$stateOk) {
-        storage_gate_release($storageGate);
-        fail(500, 'STATE_STORAGE_ERROR');
-    }
+    if ($result['status'] === 'REPLAY_OR_STALE_COUNTER') {
+        $lastCounter = $result['last_counter'];
 
-    if (!$counterAccepted) {
-		        storage_gate_release($storageGate);
-        if ($serverLastCounter !== null) {
+        if ($lastCounter !== null) {
             fail(
                 409,
                 'REPLAY_OR_STALE_COUNTER',
-                'LAST_COUNTER=' . $serverLastCounter
+                'LAST_COUNTER=' . $lastCounter
             );
         }
 
         fail(409, 'REPLAY_OR_STALE_COUNTER');
     }
 
-    // SQLite sync only after accepted counter
-		if (
-			is_array($updatedStateEntry) &&
-			(
-				$sqliteCommandState === false ||
-				is_array($sqliteCommandState)
-			)
-		) {
-        sqlite_sync_device_state(
-            $mac,
-            $updatedStateEntry,
-            null,
-            'relay_push'
-        );
+    if ($result['status'] === 'DEVICE_NOT_FOUND') {
+        fail(404, 'DEVICE_NOT_FOUND');
     }
-	
-		storage_gate_release($storageGate);
+
+    if ($result['status'] === 'INVALID_RELAY_STATE') {
+        fail(409, 'INVALID_RELAY_STATE');
+    }
+
+    if ($result['status'] !== 'OK') {
+        fail(500, 'SQLITE_RELAY_PUSH_ERROR');
+    }
+
+    $response = $result['response'];
+
     
 	$cmdverText = implode(
         ',',
