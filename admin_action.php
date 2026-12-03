@@ -309,6 +309,7 @@ if ($action === 'clear_history') {
     header('Location: view.php');
     exit;
 }
+
 if ($action === 'clear') {
 
     $mac = isset($_POST['mac']) && is_string($_POST['mac'])
@@ -319,79 +320,32 @@ if ($action === 'clear') {
         http_response_code(400);
         exit('ERROR;CODE=BAD_MAC');
     }
-	
-	$sqliteCommandState = null;
 
-    $deviceAge = -1;
-
-    $ok = admin_json_update(
-        ADMIN_STATE_FILE,
-        function (array $all) use (
-    $mac,
-    &$deviceAge,
-    &$sqliteCommandState
-		) {
-
-            if (
-                !isset($all[$mac]) ||
-                !is_array($all[$mac])
-            ) {
-                $deviceAge = -1;
-                return $all;
-            }
-
-            $entry = $all[$mac];
-
-            $lastSeen = isset($entry['last_seen'])
-                ? (int)$entry['last_seen']
-                : 0;
-
-            $deviceAge = $lastSeen > 0
-                ? max(0, time() - $lastSeen)
-                : -1;
-
-            // بررسی تازگی دستگاه در حالی که قفل فایل برقرار است.
-            if ($deviceAge < 0 || $deviceAge > 20) {
-                return $all;
-            }
-
-            $all[$mac]['desired'] = null;
-
-            admin_clear_commands($all[$mac]);
-			
-			$sqliteCommandState = $all[$mac];
-
-            return $all;
-        }
+    $result = sqlite_admin_update_device_commands(
+        $mac,
+        'clear'
     );
 
-    if (!$ok) {
-        http_response_code(500);
-        exit('ERROR;CODE=STATE_STORAGE_ERROR');
-    }
+    switch ($result['status']) {
 
-    if ($deviceAge < 0 || $deviceAge > 20) {
-        http_response_code(409);
-        exit('ERROR;CODE=DEVICE_STALE');
+        case 'OK':
+            header('Location: view.php');
+            exit;
+
+        case 'DEVICE_NOT_FOUND':
+            http_response_code(404);
+            exit('ERROR;CODE=DEVICE_NOT_FOUND');
+
+        case 'DEVICE_STALE':
+            http_response_code(409);
+            exit('ERROR;CODE=DEVICE_STALE;AGE=' . $result['age']);
+
+        default:
+            http_response_code(500);
+            exit('ERROR;CODE=SQLITE_COMMAND_ERROR');
     }
-	if (is_array($sqliteCommandState)) {
-		try {
-			sqlite_save_device_commands(
-				$mac,
-				null,
-				$sqliteCommandState['relay_next_version'] ?? array(),
-				$sqliteCommandState['relay_commands'] ?? array()
-			);
-		} catch (Throwable $e) {
-			error_log(
-				'[SQLITE ADMIN CLEAR] MAC=' .
-				$mac . ' ERROR=' . $e->getMessage()
-			);
-		}
-	}
-    header('Location: view.php');
-    exit;
 }
+
 
 if ($action === 'set') {
 
@@ -412,109 +366,37 @@ if ($action === 'set') {
         http_response_code(400);
         exit('ERROR;CODE=BAD_STATE');
     }
-	
-	$sqliteCommandState = null;
 
-    $deviceAge = -1;
-    $stateLengthError = false;
-    $versionError = false;
-
-    $ok = admin_json_update(
-        ADMIN_STATE_FILE,
-        function (array $all) use (
-            $mac,
-            $set,
-            &$deviceAge,
-            &$stateLengthError,
-            &$versionError,
-            &$sqliteCommandState
-        ) {
-
-            $entry = (
-                isset($all[$mac]) &&
-                is_array($all[$mac])
-            ) ? $all[$mac] : array();
-
-            // بررسی تازگی دستگاه داخل قفل مشترک JSON
-            $lastSeen = isset($entry['last_seen'])
-                ? (int)$entry['last_seen']
-                : 0;
-		$deviceAge = $lastSeen > 0
-                ? max(0, time() - $lastSeen)
-                : -1;
-
-            if ($deviceAge < 0 || $deviceAge > 20) {
-                return $all;
-            }
-
-            $reported = isset($entry['reported'])
-                ? $entry['reported']
-                : '';
-
-            if (
-                !is_string($reported) ||
-                !preg_match('/^[01]{1,16}$/', $reported) ||
-                strlen($reported) !== strlen($set)
-            ) {
-                $stateLengthError = true;
-                return $all;
-            }
-
-            if (!admin_queue_commands($entry, $set)) {
-                $versionError = true;
-                return $all;
-            }
-
-            // حفظ سازگاری با مسیر Legacy
-            $entry['desired'] = $set;
-
-            $all[$mac] = $entry;
-			
-			$sqliteCommandState = $entry;
-
-            return $all;
-        }
+    $result = sqlite_admin_update_device_commands(
+        $mac,
+        'set',
+        $set
     );
 
-    if (!$ok) {
-        http_response_code(500);
-        exit('ERROR;CODE=STATE_STORAGE_ERROR');
-    }
+    switch ($result['status']) {
 
-    if ($deviceAge < 0 || $deviceAge > 20) {
-        http_response_code(409);
-        exit('ERROR;CODE=DEVICE_STALE;AGE=' . $deviceAge);
-    }
+        case 'OK':
+            header('Location: view.php');
+            exit;
 
-    if ($stateLengthError) {
-        http_response_code(400);
-        exit('ERROR;CODE=BAD_STATE_LENGTH');
-    }
+        case 'DEVICE_NOT_FOUND':
+            http_response_code(404);
+            exit('ERROR;CODE=DEVICE_NOT_FOUND');
 
-    if ($versionError) {
-        http_response_code(409);
-        exit('ERROR;CODE=RELAY_VERSION_EXHAUSTED');
-    }
-	
-	if (is_array($sqliteCommandState)) {
-    try {
-        sqlite_save_device_commands(
-            $mac,
-            $sqliteCommandState['desired'] ?? null,
-            $sqliteCommandState['relay_next_version'] ?? array(),
-            $sqliteCommandState['relay_commands'] ?? array()
-        );
-			} catch (Throwable $e) {
-				error_log(
-					'[SQLITE ADMIN SET] MAC=' .
-					$mac . ' ERROR=' . $e->getMessage()
-				);
-			}
-		}
+        case 'DEVICE_STALE':
+            http_response_code(409);
+            exit('ERROR;CODE=DEVICE_STALE;AGE=' . $result['age']);
 
-    header('Location: view.php');
-    exit;
+        case 'BAD_STATE_LENGTH':
+            http_response_code(400);
+            exit('ERROR;CODE=BAD_STATE_LENGTH');
+
+        case 'RELAY_VERSION_EXHAUSTED':
+            http_response_code(409);
+            exit('ERROR;CODE=RELAY_VERSION_EXHAUSTED');
+
+        default:
+            http_response_code(500);
+            exit('ERROR;CODE=SQLITE_COMMAND_ERROR');
+    }
 }
-
-http_response_code(400);
-exit('ERROR;CODE=UNKNOWN_ACTION');
