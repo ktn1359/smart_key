@@ -60,6 +60,16 @@ function apply_relay_push_state(
 
     // وضعیت واقعی گزارش‌شده از دستگاه
     $reported[$channel] = (string)$state;
+	
+	// تغییر محلی دستگاه، فرمان معوق همان کانال را لغو می‌کند.
+		if (
+			isset($entry['relay_commands'][$channel]) &&
+			is_array($entry['relay_commands'][$channel]) &&
+			!empty($entry['relay_commands'][$channel]['pending'])
+		) {
+			$entry['relay_commands'][$channel]['pending'] = false;
+			$entry['relay_commands'][$channel]['cleared_at'] = time();
+		}
 
     // تغییر محلی دستگاه باید فرمان معوق همان کانال را خنثی کند.
     $desired = isset($entry['desired'])
@@ -154,12 +164,15 @@ function apply_device_post_state(
             isset($entry['relay_commands']) &&
             is_array($entry['relay_commands'])
         ) {
-            foreach ($entry['relay_commands'] as $ch => $command) {
-                if (is_array($command)) {
-                    $entry['relay_commands'][$ch]['pending'] = false;
-                    $entry['relay_commands'][$ch]['cleared_at'] = time();
-                }
-            }
+			foreach ($entry['relay_commands'] as $ch => $command) {
+				if (
+					is_array($command) &&
+					!empty($command['pending'])
+				) {
+					$entry['relay_commands'][$ch]['pending'] = false;
+					$entry['relay_commands'][$ch]['cleared_at'] = time();
+				}
+			}
         }
     }
 
