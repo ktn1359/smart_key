@@ -294,12 +294,16 @@ $action = isset($_POST['action']) && is_string($_POST['action'])
 
 if ($action === 'clear_history') {
 
-    $ok = admin_json_update(
-        ADMIN_HISTORY_FILE,
-        function ($history) {
-            return array();
-        }
-    );
+    $ok = sqlite_clear_device_history();
+
+    if (!$ok) {
+        http_response_code(500);
+        exit('ERROR;CODE=HISTORY_STORAGE_ERROR');
+    }
+
+    header('Location: view.php');
+    exit;
+}
 
     if (!$ok) {
         http_response_code(500);
