@@ -599,3 +599,144 @@ $values['device_info_2'] = $packet['device_info_2'] ?? null;
         return false;
     }
 }
+
+
+function sqlite_process_device_post(
+    $mac,
+    $reported,
+    $ip,
+    $counter,
+    $deviceInfo2,
+    $ackVersions,
+    $relayCount,
+    array $record
+) {
+    require_once __DIR__ . '/database.php';
+
+    $db = app_db();
+
+    try {
+        $db->exec('BEGIN IMMEDIATE');
+
+        $stmt = $db->prepare("
+            SELECT *
+            FROM devices
+            WHERE mac = ?
+            LIMIT 1
+        ");
+        $stmt->execute(array($mac));
+        $row = $stmt->fetch();
+
+        $all = array();
+
+        if ($row) {
+            $next = json_decode(
+                $row['relay_next_version_json'],
+                true
+            );
+
+            $commands = json_decode(
+                $row['relay_commands_json'],
+                true
+            );
+
+            if (!is_array($next) || !is_array($commands)) {
+                throw new RuntimeException(
+                    'INVALID_SQLITE_COMMAND_STATE'
+                );
+            }
+
+            $all[$mac] = array(
+                'reported' => $row['reported'],
+                'desired' => $row['desired'],
+                'last_counter' => $row['last_counter'],
+                'last_seen' => $row['last_seen'],
+                'relay_next_version' => $next,
+                'relay_commands' => $commands
+            );
+
+            $commandState = array(
+                'desired' => $row['desired'],
+                'relay_next_version' => $next,
+                'relay_commands' => $commands
+            );
+        } else {
+            $commandState = false;
+        }
+
+        $response = $reported;
+        $counterAccepted = true;
+        $serverLastCounter = null;
+        $commandVersions = array_fill(
+            0,
+            $relayCount,
+            '0'
+        );
+
+        $updated = apply_device_post_state(
+            $all,
+            $mac,
+            $reported,
+            $ip,
+            $counter,
+            $deviceInfo2,
+            $response,
+            $counterAccepted,
+            $serverLastCounter,
+            $commandVersions,
+            $ackVersions,
+            $relayCount,
+            $commandState
+        );
+
+        if (!$counterAccepted) {
+            $db->exec('ROLLBACK');
+
+            return array(
+                'status' => 'REPLAY_OR_STALE_COUNTER',
+                'last_counter' => $serverLastCounter
+            );
+        }
+
+        $entry = $updated[$mac] ?? null;
+
+        if (
+            !is_array($entry) ||
+            !sqlite_sync_device_state(
+                $mac,
+                $entry,
+                $record,
+                'device',
+                false
+            )
+        ) {
+            throw new RuntimeException(
+                'SQLITE_DEVICE_STATE_SYNC_FAILED'
+            );
+        }
+
+        $db->exec('COMMIT');
+
+        return array(
+            'status' => 'OK',
+            'response' => $response,
+            'command_versions' => $commandVersions
+        );
+
+    } catch (Throwable $e) {
+
+        try {
+            $db->exec('ROLLBACK');
+        } catch (Throwable $ignored) {
+        }
+
+        error_log(
+            '[SQLITE DEVICE POST] MAC=' . $mac .
+            ' ERROR=' . $e->getMessage()
+        );
+
+        return array(
+            'status' => 'STORAGE_ERROR'
+        );
+    }
+}
