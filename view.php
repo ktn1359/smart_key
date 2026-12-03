@@ -36,8 +36,22 @@ try {
         '[DASHBOARD SQLITE READ] ' . $e->getMessage()
     );
 }
+
+$selectedMac = trim($_GET['mac'] ?? '');
+$selectedField = $_GET['field'] ?? '';
+$allowedFields = ['relays', 'touches', 'timers', 'ip', 'device_info'];
+
+if (!in_array($selectedField, $allowedFields, true)) {
+    $selectedField = '';
+}
+
+$historyLimit = (int)($_GET['limit'] ?? 20);
+if (!in_array($historyLimit, [20, 50, 100], true)) {
+    $historyLimit = 20;
+}
+
 try {
-    $stmt = app_db()->query("
+    $sql = "
         SELECT
             h.id,
             h.mac,
@@ -50,19 +64,32 @@ try {
             d.ip AS current_ip
         FROM device_history h
         LEFT JOIN devices d ON d.mac = h.mac
-        ORDER BY h.id DESC
-        LIMIT 100
-    ");
+        WHERE 1=1
+    ";
 
+    $params = [];
+
+    if ($selectedMac !== '') {
+        $sql .= " AND h.mac = :mac";
+        $params[':mac'] = $selectedMac;
+    }
+
+    if ($selectedField !== '') {
+        $sql .= " AND h.changed_fields_json LIKE :field";
+        $params[':field'] = '%"' . $selectedField . '"%';
+    }
+
+    $sql .= " ORDER BY h.id DESC LIMIT " . $historyLimit;
+
+    $stmt = app_db()->prepare($sql);
+    $stmt->execute($params);
     $history = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
 } catch (Throwable $e) {
     $historyDbError = true;
-
-    error_log(
-        '[DASHBOARD HISTORY READ] ' . $e->getMessage()
-    );
+    error_log('[DASHBOARD HISTORY READ] ' . $e->getMessage());
 }
+
 
 // تبدیل آرایه وضعیت کانال‌ها به بایت‌های HEX
 // ترتیب بیت‌ها مطابق بسته دستگاه است: کانال اول = بیت صفر
@@ -128,6 +155,32 @@ if (isset($_POST['clear_history'])) {
         th { background: #f1f5f9; color: #475569; }
         .hex-code { direction: ltr; font-family: monospace; font-size: 11px; background: #1e293b; color: #38bdf8; padding: 8px; border-radius: 6px; word-break: break-all; margin-top: 10px; }
         .empty { text-align: center; padding: 40px; color: #94a3b8; }
+.device-history-link {
+    display: inline-block;
+    margin-top: 12px;
+    padding: 7px 12px;
+    background: #e0f2fe;
+    color: #0369a1;
+    border-radius: 6px;
+    text-decoration: none;
+    font-size: 12px;
+    font-weight: bold;
+}
+
+.history-filters {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.history-filters select {
+    padding: 8px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    min-width: 150px;
+}
+
     </style>
 </head>
 <body>
@@ -227,6 +280,13 @@ if (isset($_POST['clear_history'])) {
 					   name="csrf_token"
 					   value="<?= htmlspecialchars(admin_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
 
+
+				<a class="device-history-link"
+				   href="view.php?mac=<?= urlencode($mac) ?>#history">
+					مشاهده تاریخچه این دستگاه
+				</a>
+
+
 				<label>وضعیت درخواستی رله‌ها (از چپ به راست):</label>
 
 				<input
@@ -266,6 +326,49 @@ if (isset($_POST['clear_history'])) {
 		</div>
 
 	<?php endforeach; ?>
+
+
+<div class="card" id="history">
+    <h3>تاریخچه تغییرات دستگاه‌ها</h3>
+
+    <form method="GET" action="view.php" class="history-filters">
+
+        <select name="mac">
+            <option value="">همه دستگاه‌ها</option>
+
+            <?php foreach ($deviceStates as $mac => $device): ?>
+                <option value="<?= htmlspecialchars($mac, ENT_QUOTES, 'UTF-8') ?>"
+                    <?= $selectedMac === $mac ? 'selected' : '' ?>>
+                    <?= htmlspecialchars($mac) ?>
+                </option>
+            <?php endforeach; ?>
+        </select>
+
+        <select name="field">
+            <option value="">همه تغییرات</option>
+            <option value="relays" <?= $selectedField === 'relays' ? 'selected' : '' ?>>رله‌ها</option>
+            <option value="touches" <?= $selectedField === 'touches' ? 'selected' : '' ?>>تاچ‌ها</option>
+            <option value="timers" <?= $selectedField === 'timers' ? 'selected' : '' ?>>تایمرها</option>
+            <option value="ip" <?= $selectedField === 'ip' ? 'selected' : '' ?>>آدرس IP</option>
+            <option value="device_info" <?= $selectedField === 'device_info' ? 'selected' : '' ?>>اطلاعات دستگاه</option>
+        </select>
+
+        <select name="limit">
+            <option value="20" <?= $historyLimit === 20 ? 'selected' : '' ?>>۲۰ رخداد</option>
+            <option value="50" <?= $historyLimit === 50 ? 'selected' : '' ?>>۵۰ رخداد</option>
+            <option value="100" <?= $historyLimit === 100 ? 'selected' : '' ?>>۱۰۰ رخداد</option>
+        </select>
+
+        <button type="submit" class="btn btn-reload">اعمال فیلتر</button>
+        <a href="view.php#history" class="btn btn-reload">نمایش همه</a>
+
+    </form>
+
+    <p style="font-size:12px;color:#64748b;">
+        <?= count($history) ?> رخداد نمایش داده شده است.
+    </p>
+</div>
+
 
 <?php if ($historyDbError): ?>
 
