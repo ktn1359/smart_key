@@ -61,7 +61,16 @@ $deviceCount = (int)$pdo
 
     $foreignKeyStatus = count($foreignKeyErrors) === 0
         ? 'OK'
-        : 'ERROR';	
+        : 'ERROR';
+	$integrityResult = $pdo
+		->query('PRAGMA integrity_check')
+		->fetchAll(PDO::FETCH_COLUMN);
+
+	$integrityStatus = (
+		count($integrityResult) === 1 &&
+		$integrityResult[0] === 'ok'
+	) ? 'OK' : 'ERROR';
+		
 	echo "SQLITE_STATUS=OK\n";
     echo "PDO_SQLITE=YES\n";
     echo "SQLITE_VERSION=" . $sqliteVersion . "\n";
@@ -75,6 +84,9 @@ $deviceCount = (int)$pdo
     echo "DEVICES_COUNT=" . $deviceCount . "\n";
     echo "HISTORY_COUNT=" . $historyCount . "\n";
     echo "FOREIGN_KEY_CHECK=" . $foreignKeyStatus . "\n";
+
+	echo "INTEGRITY_CHECK=" . $integrityStatus . "\n";
+	echo "INTEGRITY_DETAILS=" . implode(',', $integrityResult) . "\n";
 
     echo "DATABASE_FILE=" .
         (file_exists(DB_FILE) ? 'EXISTS' : 'MISSING') . "\n";
