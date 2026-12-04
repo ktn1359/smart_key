@@ -296,15 +296,7 @@ if ($action === 'clear_history') {
 
     $ok = sqlite_clear_device_history();
 
-    if (!$ok) {
-        http_response_code(500);
-        exit('ERROR;CODE=HISTORY_STORAGE_ERROR');
-    }
-
-    header('Location: view.php');
-    exit;
-}
-
+ 
     if (!$ok) {
         http_response_code(500);
         exit('ERROR;CODE=HISTORY_STORAGE_ERROR');
