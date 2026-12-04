@@ -57,8 +57,7 @@ function handle_relay_push()
     }
 
     
-    $storageGate = storage_gate_acquire();
-
+    
     $result = sqlite_process_relay_push(
         $mac,
         $channel,
@@ -66,7 +65,7 @@ function handle_relay_push()
         $counter
     );
 
-    storage_gate_release($storageGate);
+     
 
     if ($result['status'] === 'REPLAY_OR_STALE_COUNTER') {
         $lastCounter = $result['last_counter'];
@@ -280,7 +279,7 @@ function handle_device_post()
 		? $p['ack_versions']
 		: array();
 
-	    $storageGate = storage_gate_acquire();
+	    
 
     $result = sqlite_process_device_post(
         $mac,
@@ -293,7 +292,7 @@ function handle_device_post()
         $record
     );
 
-    storage_gate_release($storageGate);
+     
 
     if ($result['status'] === 'REPLAY_OR_STALE_COUNTER') {
         $lastCounter = $result['last_counter'];

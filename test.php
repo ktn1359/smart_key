@@ -187,8 +187,6 @@ require_once __DIR__ . '/protocol_helpers.php';
 
 require_once __DIR__ . '/packet_parser.php';
 
-require_once __DIR__ . '/json_storage.php';
-
 require_once __DIR__ . '/security_hmac.php';
 
 require_once __DIR__ . '/response_builder.php';

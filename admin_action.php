@@ -2,7 +2,7 @@
 
 require_once __DIR__ . '/admin_auth.php';
 
-require_once __DIR__ . '/json_storage.php';
+ 
 
 require_once __DIR__ . '/database.php';
 
@@ -14,7 +14,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 admin_verify_csrf();
-$storageGate = storage_gate_acquire();
+ 
 
  
 $action = isset($_POST['action']) && is_string($_POST['action'])
