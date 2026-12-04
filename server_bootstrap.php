@@ -12,18 +12,7 @@ if (!defined('BASE_DIR')) {
     define('BASE_DIR', dirname($scriptPath));
 }
 
- 
-if (!defined('HISTORY_FILE')) {
-    define('HISTORY_FILE', BASE_DIR . '/packets_history.json');
-}
 
-if (!defined('STATE_FILE')) {
-    define('STATE_FILE', BASE_DIR . '/devices_state.json');
-}
-
-if (!defined('MAX_HISTORY')) {
-    define('MAX_HISTORY', 200);
-}
 
 if (!defined('ADMIN_KEY')) {
     define('ADMIN_KEY', '');
