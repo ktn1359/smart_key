@@ -114,12 +114,6 @@ function bits_to_hex($bits)
 
     return $hex;
 }
-/*// اکشن پاکسازی تاریخچه
-if (isset($_POST['clear_history'])) {
-    @file_put_contents($storageFile, json_encode([]));
-    header("Location: view.php");
-    exit;
-}*/
 ?>
 <!DOCTYPE html>
 <html lang="fa" dir="rtl">
