@@ -91,29 +91,6 @@ try {
 }
 
 
-// تبدیل آرایه وضعیت کانال‌ها به بایت‌های HEX
-// ترتیب بیت‌ها مطابق بسته دستگاه است: کانال اول = بیت صفر
-function bits_to_hex($bits)
-{
-    if (!is_array($bits) || empty($bits)) {
-        return '-';
-    }
-
-    $hex = '';
-    $count = count($bits);
-
-    for ($offset = 0; $offset < $count; $offset += 8) {
-        $byte = 0;
-
-        for ($bit = 0; $bit < 8 && ($offset + $bit) < $count; $bit++) {
-            $byte |= (((int)$bits[$offset + $bit] & 1) << $bit);
-        }
-
-        $hex .= sprintf('%02X', $byte);
-    }
-
-    return $hex;
-}
 ?>
 <!DOCTYPE html>
 <html lang="fa" dir="rtl">
