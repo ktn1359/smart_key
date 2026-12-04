@@ -876,31 +876,3 @@ function sqlite_process_relay_push(
     }
 }
 
-function sqlite_clear_device_history()
-{
-    $db = app_db();
-
-    try {
-        $db->exec('BEGIN IMMEDIATE');
-
-        $db->exec('DELETE FROM device_history');
-
-        $db->exec('COMMIT');
-
-        return true;
-
-    } catch (Throwable $e) {
-
-        try {
-            $db->exec('ROLLBACK');
-        } catch (Throwable $ignored) {
-        }
-
-        error_log(
-            '[SQLITE CLEAR HISTORY] ERROR=' .
-            $e->getMessage()
-        );
-
-        return false;
-    }
-}
