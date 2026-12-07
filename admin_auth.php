@@ -20,7 +20,7 @@ function admin_config()
     static $config = null;
 
     if ($config === null) {
-        $config = require DIR . '/admin_config.php';
+        $config = require __DIR__ . '/admin_config.php';
 
         if (
             !is_array($config) ||
