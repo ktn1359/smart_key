@@ -58,7 +58,7 @@ function parse_packet($raw)
     }
 
     $timerCount = ord($raw[$countOffset]);
-$legacyExpected = $headerLen + ($timerCount * 12);
+    $legacyExpected = $headerLen + ($timerCount * 12);
     $newExpected = $legacyExpected + ($relayCount * 4);
 
     // ACKVER در پروتکل نهایی اجباری است.
@@ -86,6 +86,7 @@ $legacyExpected = $headerLen + ($timerCount * 12);
     );
 
     $timers = array();
+    $timerIdentities = array();
 
     for ($i = 0; $i < $timerCount; $i++) {
 
@@ -95,10 +96,27 @@ $legacyExpected = $headerLen + ($timerCount * 12);
         $typeStatus = ord($raw[$o + 1]);
         $weekMask = ord($raw[$o + 2]);
 
+        $relayId = ($idByte >> 4) & 0x0F;
+        $timerId = $idByte & 0x0F;
+
+        // در یک دستگاه، ترکیب relay_id و timer_id باید یکتا باشد.
+        $identity = $relayId . ':' . $timerId;
+
+        if (isset($timerIdentities[$identity])) {
+            fail(
+                400,
+                'DUPLICATE_TIMER_ID',
+                'RELAY_ID=' . $relayId .
+                ';TIMER_ID=' . $timerId
+            );
+        }
+
+        $timerIdentities[$identity] = true;
+
         $timers[] = array(
             'index' => $i,
-            'relay_id' => ($idByte >> 4) & 0x0F,
-            'timer_id' => $idByte & 0x0F,
+            'relay_id' => $relayId,
+            'timer_id' => $timerId,
             'type' => $typeStatus & 0x0F,
             'status' => ($typeStatus >> 4) & 0x0F,
             'daily' => (($weekMask & 0x80) !== 0),
