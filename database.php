@@ -14,15 +14,26 @@ function app_db()
         throw new RuntimeException('PDO_SQLITE_MISSING');
     }
 
+    // اتصال فقط به پایگاه داده اصلیِ از پیش ایجادشده مجاز است.
+    // PDO در صورت نبود فایل SQLite آن را می‌سازد؛ بنابراین پیش از اتصال
+    // وجود فایل و دسترسی‌های آن را صریحاً بررسی می‌کنیم.
     if (!is_dir(DB_DIRECTORY)) {
         throw new RuntimeException('DB_DIRECTORY_MISSING');
     }
 
-    if (!is_writable(DB_DIRECTORY)) {
-        throw new RuntimeException('DB_DIRECTORY_NOT_WRITABLE');
+    if (!is_file(DB_FILE)) {
+        throw new RuntimeException('DB_FILE_MISSING');
     }
 
-    $pdo = new PDO(
+    if (!is_readable(DB_FILE)) {
+        throw new RuntimeException('DB_FILE_NOT_READABLE');
+    }
+
+    if (!is_writable(DB_FILE) || !is_writable(DB_DIRECTORY)) {
+        throw new RuntimeException('DB_FILE_NOT_WRITABLE');
+    }
+
+    $connection = new PDO(
         'sqlite:' . DB_FILE,
         null,
         null,
@@ -33,153 +44,27 @@ function app_db()
         )
     );
 
-    $pdo->exec('PRAGMA busy_timeout = 5000');
-    $pdo->exec('PRAGMA foreign_keys = ON');
-    $pdo->exec('PRAGMA journal_mode = WAL');
-    $pdo->exec('PRAGMA synchronous = NORMAL');
+    $connection->exec('PRAGMA busy_timeout = 5000');
+    $connection->exec('PRAGMA foreign_keys = ON');
+    $connection->exec('PRAGMA journal_mode = WAL');
+    $connection->exec('PRAGMA synchronous = NORMAL');
 
-    $version = (int)$pdo
+    $version = (int)$connection
         ->query('PRAGMA user_version')
         ->fetchColumn();
 
-    if ($version > DB_SCHEMA_VERSION) {
-        throw new RuntimeException('DB_SCHEMA_TOO_NEW');
-    }
-
-    if ($version < 1) {
-
-        $pdo->beginTransaction();
-
-        try {
-
-            $pdo->exec("
-                CREATE TABLE IF NOT EXISTS devices (
-
-                    mac TEXT PRIMARY KEY COLLATE NOCASE,
-
-                    project_name TEXT NOT NULL DEFAULT '',
-
-                    ip TEXT NOT NULL DEFAULT '',
-
-                    device_info INTEGER,
-                    device_info_2 INTEGER,
-                    device_type INTEGER,
-
-                    relay_cap INTEGER,
-                    touch_cap INTEGER,
-
-                    relay_count INTEGER,
-                    touch_count INTEGER,
-
-                    relays_json TEXT NOT NULL DEFAULT '[]',
-                    touches_json TEXT NOT NULL DEFAULT '[]',
-
-                    relay_raw_hex TEXT,
-                    touch_raw_hex TEXT,
-
-                    timer_count INTEGER,
-                    has_ackver INTEGER,
-
-                    timers_json TEXT NOT NULL DEFAULT '[]',
-                    ack_versions_json TEXT NOT NULL DEFAULT '[]',
-
-                    reported TEXT NOT NULL DEFAULT '',
-                    desired TEXT,
-
-                    last_counter TEXT NOT NULL DEFAULT '0',
-                    last_seen INTEGER NOT NULL DEFAULT 0,
-
-                    relay_next_version_json
-                        TEXT NOT NULL DEFAULT '[]',
-
-                    relay_commands_json
-                        TEXT NOT NULL DEFAULT '{}',
-
-                    last_packet_json TEXT NOT NULL DEFAULT '{}',
-packet_length INTEGER,
-                    raw_hex TEXT,
-                    remote_addr TEXT,
-
-                    extra_data_json TEXT NOT NULL DEFAULT '{}',
-
-                    created_at INTEGER NOT NULL,
-                    updated_at INTEGER NOT NULL
-                )
-            ");
-
-            $pdo->exec("
-                CREATE TABLE IF NOT EXISTS device_history (
-
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-
-                    mac TEXT NOT NULL,
-
-                    event_time INTEGER NOT NULL,
-
-                    event_type TEXT NOT NULL,
-
-                    source TEXT NOT NULL,
-
-                    changed_fields_json
-                        TEXT NOT NULL DEFAULT '[]',
-
-                    old_values_json TEXT,
-                    new_values_json TEXT,
-
-                    old_ip TEXT,
-                    new_ip TEXT,
-
-                    packet_json TEXT,
-
-                    remote_addr TEXT,
-
-                    FOREIGN KEY (mac)
-                        REFERENCES devices(mac)
-                        ON DELETE RESTRICT
-                )
-            ");
-
-            $pdo->exec("
-                CREATE INDEX IF NOT EXISTS
-                idx_devices_last_seen
-                ON devices(last_seen)
-            ");
-
-            $pdo->exec("
-                CREATE INDEX IF NOT EXISTS
-                idx_history_mac_id
-                ON device_history(mac, id DESC)
-            ");
-
-            $pdo->exec("
-                CREATE INDEX IF NOT EXISTS
-                idx_history_event_time
-                ON device_history(event_time DESC)
-            ");
-
-            $pdo->exec("
-                CREATE INDEX IF NOT EXISTS
-                idx_history_event_type
-                ON device_history(event_type)
-            ");
-
-            $pdo->exec('PRAGMA user_version = 1');
-
-            $pdo->commit();
-
-        } catch (Throwable $e) {
-
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-
-            throw $e;
+    if ($version !== DB_SCHEMA_VERSION) {
+        if ($version > DB_SCHEMA_VERSION) {
+            throw new RuntimeException('DB_SCHEMA_TOO_NEW');
         }
+
+        throw new RuntimeException('DB_SCHEMA_MIGRATION_REQUIRED');
     }
+
+    $pdo = $connection;
 
     return $pdo;
 }
-
 
 /**
  * Atomically update admin relay commands in SQLite.
@@ -305,21 +190,21 @@ function sqlite_admin_update_device_commands($mac, $action, $desired = null)
             $newDesired = $desired;
 
 
-			} else {
+            } else {
 
-				foreach ($commands as $ch => $command) {
+                foreach ($commands as $ch => $command) {
 
-					if (
-						is_array($command) &&
-						!empty($command['pending'])
-					) {
-						$commands[$ch]['pending'] = false;
-						$commands[$ch]['cleared_at'] = $now;
-					}
-				}
+                    if (
+                        is_array($command) &&
+                        !empty($command['pending'])
+                    ) {
+                        $commands[$ch]['pending'] = false;
+                        $commands[$ch]['cleared_at'] = $now;
+                    }
+                }
 
-				$newDesired = null;
-			}
+                $newDesired = null;
+            }
 
 
         $nextJson = json_encode($next);

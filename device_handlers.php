@@ -56,8 +56,8 @@ function handle_relay_push()
         fail(401, 'INVALID_HMAC');
     }
 
-    
-    
+
+
     $result = sqlite_process_relay_push(
         $mac,
         $channel,
@@ -65,7 +65,7 @@ function handle_relay_push()
         $counter
     );
 
-     
+
 
     if ($result['status'] === 'REPLAY_OR_STALE_COUNTER') {
         $lastCounter = $result['last_counter'];
@@ -95,8 +95,8 @@ function handle_relay_push()
 
     $response = $result['response'];
 
-    
-	$cmdverText = implode(
+
+    $cmdverText = implode(
         ',',
         array_fill(0, strlen($response), '0')
     );
@@ -120,7 +120,7 @@ function handle_device_post()
 {
     $post = $_POST;
    // unset($post['TOUCH']);
-	if (isset($post['COMMAND'])) {
+    if (isset($post['COMMAND'])) {
         if ($post['COMMAND'] === 'RELAY') {
             handle_relay_push();
         }
@@ -157,8 +157,8 @@ function handle_device_post()
     $macRaw    = $readHex('MAC', 6);
     $ipRaw     = $readHex('IP', 4);
     $deviceRaw = $readHex('DEVICE', 1);
-	$deviceInfo2Raw = $readHex('DEVICE_INFO_2', 1);
-	$deviceInfo2 = ord($deviceInfo2Raw[0]);
+    $deviceInfo2Raw = $readHex('DEVICE_INFO_2', 1);
+    $deviceInfo2 = ord($deviceInfo2Raw[0]);
 
     $mac = strtoupper(
         implode(':', str_split(bin2hex($macRaw), 2))
@@ -205,53 +205,49 @@ function handle_device_post()
         $timersRaw .= $readHex($field, 12);
     }
 
-		// Final protocol: ACKVER is mandatory ACKVERی کردن کانتر
-		if (!isset($post['ACKVER'])) {
-			fail(400, 'ACKVER_REQUIRED');
-		}
+    // ACKVER اجباری است.
+    if (!isset($post['ACKVER'])) {
+        fail(400, 'ACKVER_REQUIRED');
+    }
 
-		$ackRaw = $readHex('ACKVER', $relayCount * 4);
+    $ackRaw = $readHex('ACKVER', $relayCount * 4);
 
-
-    // دریافت امضای HMAC و تشخیص نسخه پروتکل
+    // دریافت امضای HMAC
     $signature = $readHex('SIGNATURE', 32);
 
-		// Final protocol: COUNTER is mandatory. اجباری کردن کانتر
-		if (!isset($post['COUNTER']) ||
-			!is_valid_counter($post['COUNTER'])) {
-			fail(400, 'COUNTER_REQUIRED');
-		}
+    // COUNTER اجباری است.
+    if (!isset($post['COUNTER']) ||
+        !is_valid_counter($post['COUNTER'])) {
+        fail(400, 'COUNTER_REQUIRED');
+    }
 
+    $counter = $post['COUNTER'];
 
-		$counter = $post['COUNTER'];
-		
     // بازسازی بسته باینری اصلی، دقیقاً با ترتیب Firmware
-		$payload =
-		$macRaw .
-		$ipRaw .
-		$deviceRaw .
-		$deviceInfo2Raw .
-		$relayRaw .
+    $payload =
+        $macRaw .
+        $ipRaw .
+        $deviceRaw .
+        $deviceInfo2Raw .
+        $relayRaw .
         $touchRaw .
-		chr($timerCount) .
-		$timersRaw .
-		$ackRaw;
+        chr($timerCount) .
+        $timersRaw .
+        $ackRaw;
 
     $rawSigned = $payload . $signature;
 
+    // دریافت Secret اختصاصی دستگاه
+    $secret = load_device_secret($mac);
 
-
-	// دریافت Secret اختصاصی دستگاه
-	$secret = load_device_secret($mac);
-
-		if (!verify_device_hmac(
-			$secret,
-			$counter,
-			$payload,
-			$signature
-		)) {
-			fail(401, 'INVALID_HMAC');
-		}
+    if (!verify_device_hmac(
+        $secret,
+        $counter,
+        $payload,
+        $signature
+    )) {
+        fail(401, 'INVALID_HMAC');
+    }
 
     // تجزیه بسته باینری بازسازی‌شده
     $p = parse_packet($payload);
@@ -267,19 +263,17 @@ function handle_device_post()
         'relay_string'  => $reported
     ), $p);
 
-		$record['counter'] = $counter; 
+    $record['counter'] = $counter;
 
     // به‌روزرسانی اتمیک وضعیت دستگاه و پذیرش Counter
     $mac = $p['mac'];
     $ip = $p['ip'];
-	$response = $reported;
-	$commandVersions = array_fill(0, $relayCount, '0');
+    $response = $reported;
+    $commandVersions = array_fill(0, $relayCount, '0');
 
-	$ackVersions = isset($p['ack_versions'])
-		? $p['ack_versions']
-		: array();
-
-	    
+    $ackVersions = isset($p['ack_versions'])
+        ? $p['ack_versions']
+        : array();
 
     $result = sqlite_process_device_post(
         $mac,
@@ -292,7 +286,9 @@ function handle_device_post()
         $record
     );
 
-     
+    if ($result['status'] === 'DEVICE_NOT_FOUND') {
+        fail(404, 'DEVICE_NOT_FOUND');
+    }
 
     if ($result['status'] === 'REPLAY_OR_STALE_COUNTER') {
         $lastCounter = $result['last_counter'];
@@ -314,26 +310,19 @@ function handle_device_post()
 
     $response = $result['response'];
     $commandVersions = $result['command_versions'];
-	
-	
+
     header('X-Packet-Length: ' . strlen($rawSigned));
     header('X-Timer-Count: ' . $p['timer_count']);
 
+    // پاسخ نسخه جدید: امضای مستقل سرور
+    $cmdverText = implode(',', $commandVersions);
 
+    $responseBody = build_signed_device_response(
+        $counter,
+        $response,
+        $cmdverText,
+        $secret
+    );
 
-		// پاسخ نسخه جدید: امضای مستقل سرور
-
-		$cmdverText = implode(',', $commandVersions);
-
-		$responseBody = build_signed_device_response(
-			$counter,
-			$response,
-			$cmdverText,
-			$secret
-		);
-
-		respond(200, $responseBody);
-
-
+    respond(200, $responseBody);
 }
-
