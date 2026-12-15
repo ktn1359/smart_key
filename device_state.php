@@ -304,7 +304,7 @@ function sqlite_sync_device_state(
         );
         $stmt->execute(array($mac));
         $old = $stmt->fetch();
-
+/*
         $isNew = !$old;
 
         if ($isNew) {
@@ -321,7 +321,17 @@ function sqlite_sync_device_state(
             $stmt->execute(array($mac));
             $old = $stmt->fetch();
         }
+*/
+		if (!$old) {
+			if ($manageTransaction && $pdo->inTransaction()) {
+				$pdo->rollBack();
+			}
 
+			return false;
+		}
+
+		$isNew = false;
+		
         $reported = isset($entry['reported'])
             ? (string)$entry['reported']
             : '';
@@ -716,7 +726,15 @@ function sqlite_process_device_post(
         ");
         $stmt->execute(array($mac));
         $row = $stmt->fetch();
+		
+		if (!$row) {
+			$db->exec('ROLLBACK');
 
+			return array(
+				'status' => 'DEVICE_NOT_FOUND'
+			);
+		}
+		
         $all = array();
 
         if ($row) {
