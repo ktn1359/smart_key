@@ -364,6 +364,9 @@ function sqlite_sync_device_state(
             'timer_count' => $old['timer_count'],
             'has_ackver' => $old['has_ackver'],
             'timers_json' => $old['timers_json'],
+			'timer_revision' => (int)$old['timer_revision'],
+			'timers_received_at' => $old['timers_received_at'],
+			'timers_updated_at' => $old['timers_updated_at'],
             'ack_versions_json' => $old['ack_versions_json'],
             'last_packet_json' => $old['last_packet_json'],
             'packet_length' => $old['packet_length'],
@@ -374,7 +377,7 @@ function sqlite_sync_device_state(
         if (is_array($packet)) {
             $values['ip'] = $packet['ip'] ?? $values['ip'];
             $values['device_info'] = $packet['device_info'] ?? null;
-$values['device_info_2'] = $packet['device_info_2'] ?? null;
+			$values['device_info_2'] = $packet['device_info_2'] ?? null;
             $values['device_type'] = $packet['device_type'] ?? null;
             $values['relay_cap'] = $packet['relay_cap'] ?? null;
             $values['touch_cap'] = $packet['touch_cap'] ?? null;
@@ -393,16 +396,99 @@ $values['device_info_2'] = $packet['device_info_2'] ?? null;
             $values['touch_raw_hex'] =
                 $packet['touch_raw_hex'] ?? null;
 
-            $values['timer_count'] =
-                $packet['timer_count'] ?? null;
-            $values['has_ackver'] =
-                isset($packet['has_ackver'])
-                    ? (int)(bool)$packet['has_ackver']
-                    : null;
+			$values['timer_count'] =
+				$packet['timer_count'] ?? null;
+			$values['has_ackver'] =
+				isset($packet['has_ackver'])
+					? (int)(bool)$packet['has_ackver']
+					: null;
 
-            $values['timers_json'] = $encode(
-                $packet['timers'] ?? array()
-            );
+			// اعتبارسنجی مجدد Timerها در مرز ذخیره‌سازی
+			// حتی اگر Parser قبلاً این کنترل را انجام داده باشد.
+			$incomingTimers = $packet['timers'] ?? array();
+
+			if (!is_array($incomingTimers) || count($incomingTimers) > 32) {
+				throw new RuntimeException('INVALID_TIMER_ARRAY');
+			}
+
+			if (
+				!isset($packet['timer_count']) ||
+				!is_int($packet['timer_count']) ||
+				$packet['timer_count'] !== count($incomingTimers)
+			) {
+				throw new RuntimeException('TIMER_COUNT_MISMATCH');
+			}
+
+			$timerIdentities = array();
+
+			foreach ($incomingTimers as $timer) {
+				if (
+					!is_array($timer) ||
+					!isset($timer['relay_id'], $timer['timer_id']) ||
+					!is_int($timer['relay_id']) ||
+					!is_int($timer['timer_id']) ||
+					$timer['relay_id'] < 0 ||
+					$timer['relay_id'] > 15 ||
+					$timer['timer_id'] < 0 ||
+					$timer['timer_id'] > 15
+				) {
+					throw new RuntimeException('INVALID_TIMER_IDENTITY');
+				}
+
+				$identity = $timer['relay_id'] . ':' . $timer['timer_id'];
+
+				if (isset($timerIdentities[$identity])) {
+					throw new RuntimeException(
+						'DUPLICATE_TIMER_ID:RELAY_ID=' .
+						$timer['relay_id'] .
+						';TIMER_ID=' .
+						$timer['timer_id']
+					);
+				}
+
+				$timerIdentities[$identity] = true;
+			}
+
+			$oldTimers = json_decode(
+				$old['timers_json'],
+				true,
+				512,
+				JSON_THROW_ON_ERROR
+			);
+
+			if (!is_array($oldTimers)) {
+				throw new RuntimeException('INVALID_STORED_TIMER_JSON');
+			}
+
+			$timerChanged = (
+				$encode($oldTimers) !== $encode($incomingTimers)
+			);
+
+			$timerRevision = (int)$old['timer_revision'];
+
+			$timersUpdatedAt = $old['timers_updated_at'] !== null
+				? (int)$old['timers_updated_at']
+				: null;
+
+			// اولین Snapshot معتبر یا تغییر واقعی Timerها
+			if ($timerRevision < 1) {
+				$timerRevision = 1;
+				$timersUpdatedAt = $now;
+			} elseif ($timerChanged) {
+				if ($timerRevision >= 2147483647) {
+					throw new RuntimeException('TIMER_REVISION_EXHAUSTED');
+				}
+
+				$timerRevision++;
+				$timersUpdatedAt = $now;
+			}
+
+			// هر Poll معتبر، زمان دریافت را تازه می‌کند.
+			$values['timer_revision'] = $timerRevision;
+			$values['timers_received_at'] = $now;
+			$values['timers_updated_at'] = $timersUpdatedAt;
+			$values['timers_json'] = $encode($incomingTimers);
+			
             $values['ack_versions_json'] = $encode(
                 $packet['ack_versions'] ?? array()
             );
@@ -437,6 +523,9 @@ $values['device_info_2'] = $packet['device_info_2'] ?? null;
                 timer_count = ?,
                 has_ackver = ?,
                 timers_json = ?,
+				timer_revision = ?,
+				timers_received_at = ?,
+				timers_updated_at = ?,
                 ack_versions_json = ?,
                 reported = ?,
                 desired = ?,
@@ -468,6 +557,9 @@ $values['device_info_2'] = $packet['device_info_2'] ?? null;
             $values['timer_count'],
             $values['has_ackver'],
             $values['timers_json'],
+			$values['timer_revision'],
+			$values['timers_received_at'],
+			$values['timers_updated_at'],
             $values['ack_versions_json'],
             $reported,
             $desired,
