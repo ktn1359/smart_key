@@ -473,16 +473,18 @@ function sqlite_sync_device_state(
 			// اولین Snapshot معتبر یا تغییر واقعی Timerها
 			if ($timerRevision < 1) {
 				$timerRevision = 1;
-				$timersUpdatedAt = $now;
 			} elseif ($timerChanged) {
 				if ($timerRevision >= 2147483647) {
 					throw new RuntimeException('TIMER_REVISION_EXHAUSTED');
 				}
 
 				$timerRevision++;
-				$timersUpdatedAt = $now;
 			}
 
+			// زمان اولین تأیید معتبر پس از مهاجرت نیز باید ثبت شود.
+			if ($timersUpdatedAt === null || $timerChanged) {
+				$timersUpdatedAt = $now;
+			}
 			// هر Poll معتبر، زمان دریافت را تازه می‌کند.
 			$values['timer_revision'] = $timerRevision;
 			$values['timers_received_at'] = $now;
