@@ -10,6 +10,6 @@ define('DB_DIRECTORY', APP_ROOT . '/private_data');
 
 define('DB_FILE', DB_DIRECTORY . '/kp4000.sqlite');
 
-define('DB_SCHEMA_VERSION', 1);
+define('DB_SCHEMA_VERSION', 2);
 
 date_default_timezone_set('Asia/Tehran');
